@@ -1,3 +1,5 @@
+import '../../../core/utils/formatters.dart';
+
 class ReceiptSummaryModel {
   const ReceiptSummaryModel({
     required this.uuid,
@@ -25,7 +27,7 @@ class ReceiptSummaryModel {
     return ReceiptSummaryModel(
       uuid: json['uuid']?.toString() ?? '',
       kontragent: json['kontragent']?.toString() ?? '',
-      date: json['data']?.toString() ?? '',
+      date: formatInvoiceDate(json['data']?.toString() ?? ''),
       purchaseSum: ((json['summa_postupleni'] ?? 0) as num).toDouble(),
       retailSum: ((json['summa_prodazhi'] ?? 0) as num).toDouble(),
       wholesaleSum: ((json['summa_optom'] ?? 0) as num).toDouble(),
@@ -39,7 +41,7 @@ class ReceiptSummaryModel {
     return ReceiptSummaryModel(
       uuid: row['uuid']?.toString() ?? '',
       kontragent: row['kontragent']?.toString() ?? '',
-      date: row['data']?.toString() ?? '',
+      date: formatInvoiceDate(row['data']?.toString() ?? ''),
       purchaseSum: ((row['summa_postupleni'] ?? 0) as num).toDouble(),
       retailSum: ((row['summa_prodazhi'] ?? 0) as num).toDouble(),
       wholesaleSum: ((row['summa_optom'] ?? 0) as num).toDouble(),

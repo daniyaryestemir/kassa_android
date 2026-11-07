@@ -7,6 +7,8 @@ import '../../nomenklatura/data/product_model.dart';
 import 'kassa_api.dart';
 import 'kassa_local_data_source.dart';
 import 'local_check_models.dart';
+import 'payment_local_data_source.dart';
+import 'payment_models.dart';
 
 class KassaLoadResult {
   const KassaLoadResult({
@@ -54,13 +56,17 @@ class KassaRepository {
   KassaRepository({
     KassaApi? api,
     KassaLocalDataSource? localDataSource,
+    PaymentLocalDataSource? paymentLocalDataSource,
     SyncStateStore? syncStateStore,
   })  : _api = api ?? KassaApi(),
         _localDataSource = localDataSource ?? KassaLocalDataSource(),
+        _paymentLocalDataSource =
+            paymentLocalDataSource ?? PaymentLocalDataSource(),
         _syncStateStore = syncStateStore ?? SyncStateStore();
 
   final KassaApi _api;
   final KassaLocalDataSource _localDataSource;
+  final PaymentLocalDataSource _paymentLocalDataSource;
   final SyncStateStore _syncStateStore;
   final _uuid = const Uuid();
 
@@ -83,16 +89,16 @@ class KassaRepository {
   Future<CheckoutResult> checkout({
     required Map<String, dynamic> payload,
     required String saleMode,
-    required String paymentMethod,
+    required PaymentDetails payment,
   }) async {
-    final now = DateTime.now().toIso8601String();
+    final moment = DateTime.now();
+    final now = moment.toIso8601String();
     final requestedUuid = _uuid.v4();
     final payloadWithUuid = Map<String, dynamic>.from(payload)
       ..putIfAbsent('check_uuid', () => requestedUuid);
     final items = (payloadWithUuid['items'] as List<dynamic>? ?? <dynamic>[])
         .whereType<Map<String, dynamic>>()
         .toList(growable: false);
-    final totalSum = ((payloadWithUuid['paid_amount'] ?? 0) as num).toDouble();
 
     await _localDataSource.decreaseStocks(items);
     await _localDataSource.saveCheck(
@@ -101,8 +107,8 @@ class KassaRepository {
         date: now,
         payloadJson: jsonEncode(payloadWithUuid),
         itemsJson: jsonEncode(items),
-        totalSum: totalSum,
-        paymentMethod: paymentMethod,
+        totalSum: payment.totalAmount,
+        paymentMethod: payment.methodLabel,
         saleMode: saleMode,
         syncStatus: 'pending',
         lastModified: now,
@@ -111,6 +117,11 @@ class KassaRepository {
         retryCount: 0,
         isDeleted: false,
       ),
+    );
+    await _paymentLocalDataSource.applyPayment(
+      checkUuid: requestedUuid,
+      payment: payment,
+      moment: moment,
     );
 
     return CheckoutResult(

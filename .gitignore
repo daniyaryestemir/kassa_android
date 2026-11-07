@@ -58,3 +58,8 @@ Thumbs.db
 
 # Прочее
 structure.txt
+# Sensitive and temporary files
+*.hprof
+tool_token_check.dart
+/flutter
+

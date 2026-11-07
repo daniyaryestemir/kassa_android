@@ -2,99 +2,109 @@ class DashboardStatsModel {
   const DashboardStatsModel({
     required this.todaySalesTotal,
     required this.todayProfitTotal,
+    required this.todayChecksCount,
+    required this.todayAverageCheck,
+    required this.todayItemsQuantity,
     required this.monthSalesTotal,
     required this.monthProfitTotal,
+    required this.monthChecksCount,
     required this.todayCashTotal,
     required this.todayCardTotal,
     required this.todayDebtTotal,
     required this.todayBonusTotal,
+    required this.stockCostTotal,
+    required this.productsCount,
+    required this.lowStockCount,
   });
 
   final double todaySalesTotal;
   final double todayProfitTotal;
+  final int todayChecksCount;
+  final double todayAverageCheck;
+  final double todayItemsQuantity;
   final double monthSalesTotal;
   final double monthProfitTotal;
+  final int monthChecksCount;
   final double todayCashTotal;
   final double todayCardTotal;
   final double todayDebtTotal;
   final double todayBonusTotal;
+  final double stockCostTotal;
+  final int productsCount;
+  final int lowStockCount;
 
-  factory DashboardStatsModel.fromMap(Map<String, dynamic> map) {
-    return DashboardStatsModel(
-      todaySalesTotal: ((map['today_sales_total'] ?? 0) as num).toDouble(),
-      todayProfitTotal: ((map['today_profit_total'] ?? 0) as num).toDouble(),
-      monthSalesTotal: ((map['month_sales_total'] ?? 0) as num).toDouble(),
-      monthProfitTotal: ((map['month_profit_total'] ?? 0) as num).toDouble(),
-      todayCashTotal: ((map['today_cash_total'] ?? 0) as num).toDouble(),
-      todayCardTotal: ((map['today_card_total'] ?? 0) as num).toDouble(),
-      todayDebtTotal: ((map['today_debt_total'] ?? 0) as num).toDouble(),
-      todayBonusTotal: ((map['today_bonus_total'] ?? 0) as num).toDouble(),
-    );
-  }
+  double get monthMarginPercent =>
+      monthSalesTotal <= 0 ? 0 : (monthProfitTotal / monthSalesTotal) * 100;
 }
 
-class DashboardReceiptModel {
-  const DashboardReceiptModel({
-    required this.uuid,
-    required this.kontragent,
+class DashboardDailyPoint {
+  const DashboardDailyPoint({
     required this.date,
-    required this.purchaseSum,
-    required this.retailSum,
+    required this.sales,
+    required this.profit,
   });
 
-  final String uuid;
-  final String kontragent;
-  final String date;
-  final double purchaseSum;
-  final double retailSum;
-
-  factory DashboardReceiptModel.fromMap(Map<String, dynamic> map) {
-    return DashboardReceiptModel(
-      uuid: map['uuid']?.toString() ?? '',
-      kontragent: map['kontragent']?.toString() ?? '',
-      date: map['data']?.toString() ?? '',
-      purchaseSum: ((map['summa_postupleni'] ?? 0) as num).toDouble(),
-      retailSum: ((map['summa_prodazhi'] ?? 0) as num).toDouble(),
-    );
-  }
+  final DateTime date;
+  final double sales;
+  final double profit;
 }
 
-class DashboardProductModel {
-  const DashboardProductModel({
-    required this.uuid,
+class DashboardTopProductModel {
+  const DashboardTopProductModel({
+    required this.name,
+    required this.quantity,
+    required this.revenue,
+    required this.profit,
+  });
+
+  final String name;
+  final double quantity;
+  final double revenue;
+  final double profit;
+}
+
+class DashboardLowStockProductModel {
+  const DashboardLowStockProductModel({
     required this.name,
     required this.stock,
     required this.retailPrice,
-    required this.costPrice,
   });
 
-  final String uuid;
   final String name;
   final double stock;
   final double retailPrice;
-  final double costPrice;
+}
 
-  factory DashboardProductModel.fromMap(Map<String, dynamic> map) {
-    return DashboardProductModel(
-      uuid: map['uuid']?.toString() ?? '',
-      name: map['nazvanie']?.toString() ?? '',
-      stock: ((map['kolichestvo'] ?? 0) as num).toDouble(),
-      retailPrice: ((map['tsena_prodazhi'] ?? 0) as num).toDouble(),
-      costPrice: ((map['tsena_zakupki'] ?? 0) as num).toDouble(),
-    );
-  }
+class DashboardRecentCheckModel {
+  const DashboardRecentCheckModel({
+    required this.uuid,
+    required this.createdAt,
+    required this.total,
+    required this.paymentMethod,
+    required this.itemsCount,
+  });
+
+  final String uuid;
+  final DateTime createdAt;
+  final double total;
+  final String paymentMethod;
+  final int itemsCount;
 }
 
 class DashboardDataModel {
   const DashboardDataModel({
     required this.stats,
-    required this.recentReceipts,
+    required this.daily,
     required this.topProducts,
+    required this.lowStockProducts,
+    required this.recentChecks,
     required this.updatedAt,
   });
 
   final DashboardStatsModel stats;
-  final List<DashboardReceiptModel> recentReceipts;
-  final List<DashboardProductModel> topProducts;
-  final String updatedAt;
+  final List<DashboardDailyPoint> daily;
+  final List<DashboardTopProductModel> topProducts;
+  final List<DashboardLowStockProductModel> lowStockProducts;
+  final List<DashboardRecentCheckModel> recentChecks;
+  final DateTime updatedAt;
 }

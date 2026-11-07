@@ -7,10 +7,12 @@ class DashboardLoadResult {
   const DashboardLoadResult({
     required this.data,
     required this.usedOfflineData,
+    this.lastSyncedAt,
   });
 
   final DashboardDataModel data;
   final bool usedOfflineData;
+  final DateTime? lastSyncedAt;
 }
 
 class DashboardRepository {
@@ -28,9 +30,11 @@ class DashboardRepository {
 
   Future<DashboardLoadResult> loadLocal() async {
     final data = await _localDataSource.buildDashboard();
+    final syncedAt = await _syncStateStore.getSyncedAt('dashboard');
     return DashboardLoadResult(
       data: data,
       usedOfflineData: false,
+      lastSyncedAt: DateTime.tryParse(syncedAt ?? ''),
     );
   }
 

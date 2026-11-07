@@ -32,6 +32,11 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+
+    lint {
+        // lintVitalAnalyzeRelease съедает больше 256 МБ Metaspace и падает на 4 ГБ RAM.
+        checkReleaseBuilds = false
+    }
 }
 
 kotlin {

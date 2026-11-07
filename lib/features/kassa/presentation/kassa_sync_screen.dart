@@ -317,13 +317,15 @@ class _SyncCheckCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 10),
-            Text('Дата: ${item.date}'),
+            Text('Дата: ${formatDateTimeRu(item.date)}'),
             Text('Сумма: ${formatMoney(item.totalSum)}'),
             Text('Оплата: ${item.paymentMethod}'),
             Text('Товаров: ${item.itemsCount}'),
             Text('Повторов: ${item.retryCount}'),
             if (item.lastAttemptAt.isNotEmpty)
-              Text('Последняя попытка: ${item.lastAttemptAt}'),
+              Text(
+                'Последняя попытка: ${formatDateTimeRu(item.lastAttemptAt)}',
+              ),
             if (item.lastError.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 8),

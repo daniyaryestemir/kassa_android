@@ -1,17 +1,41 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../../../core/utils/scan_sound.dart';
+
+/// Возвращает название добавленного товара или null, если код не найден.
+typedef ScanHandler = String? Function(String barcode);
+
 class BarcodeScannerScreen extends StatefulWidget {
-  const BarcodeScannerScreen({super.key});
+  const BarcodeScannerScreen({
+    super.key,
+    this.continuous = false,
+    this.onScan,
+  });
+
+  /// Камера остаётся открытой, а каждый новый штрихкод уходит в [onScan].
+  final bool continuous;
+  final ScanHandler? onScan;
 
   @override
   State<BarcodeScannerScreen> createState() => _BarcodeScannerScreenState();
 }
 
 class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
+  /// Код принимается, только если пришёл в двух кадрах подряд: при быстром
+  /// наведении первый кадр часто читается частично.
+  static const _confirmWindow = Duration(milliseconds: 900);
+
+  /// Пока принятый код не пропадал из кадра дольше этого времени, повторно
+  /// он не добавляется — иначе удержание камеры на товаре удваивало бы его.
+  static const _rearmGap = Duration(milliseconds: 900);
+
   final _controller = MobileScannerController(
     facing: CameraFacing.back,
-    detectionSpeed: DetectionSpeed.noDuplicates,
+    // normal вместо noDuplicates: код приходит повторно, и его можно
+    // перепроверить, прежде чем добавлять товар.
+    detectionSpeed: DetectionSpeed.normal,
+    detectionTimeoutMs: 250,
     formats: const [
       BarcodeFormat.ean13,
       BarcodeFormat.ean8,
@@ -23,6 +47,17 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
     ],
   );
   var _hasScanned = false;
+  var _scannedCount = 0;
+
+  String? _pendingValue;
+  DateTime? _pendingAt;
+  var _pendingHits = 0;
+
+  String? _acceptedValue;
+  DateTime? _acceptedSeenAt;
+
+  String? _lastAddedName;
+  String? _lastErrorCode;
 
   @override
   void dispose() {
@@ -31,23 +66,80 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
   }
 
   void _onDetect(BarcodeCapture capture) {
-    if (_hasScanned) {
-      return;
-    }
-    String? value;
-    for (final barcode in capture.barcodes) {
-      final rawValue = barcode.rawValue?.trim();
-      if (rawValue != null && rawValue.isNotEmpty) {
-        value = rawValue;
-        break;
-      }
-    }
+    final value = _pickValue(capture);
     if (value == null) {
       return;
     }
 
-    _hasScanned = true;
-    Navigator.of(context).pop(value);
+    final now = DateTime.now();
+
+    if (_acceptedValue == value &&
+        _acceptedSeenAt != null &&
+        now.difference(_acceptedSeenAt!) < _rearmGap) {
+      _acceptedSeenAt = now;
+      return;
+    }
+    _acceptedValue = null;
+
+    final isSamePending = _pendingValue == value &&
+        _pendingAt != null &&
+        now.difference(_pendingAt!) <= _confirmWindow;
+    _pendingHits = isSamePending ? _pendingHits + 1 : 1;
+    _pendingValue = value;
+    _pendingAt = now;
+
+    if (_pendingHits < 2) {
+      return;
+    }
+
+    _acceptedValue = value;
+    _acceptedSeenAt = now;
+    _pendingHits = 0;
+
+    if (!widget.continuous) {
+      if (_hasScanned) {
+        return;
+      }
+      _hasScanned = true;
+      ScanSound.playBeep();
+      Navigator.of(context).pop(value);
+      return;
+    }
+
+    final name = widget.onScan?.call(value);
+    if (!mounted) {
+      return;
+    }
+    if (name != null) {
+      ScanSound.playBeep();
+    }
+    setState(() {
+      if (name != null) {
+        _scannedCount++;
+        _lastAddedName = name;
+        _lastErrorCode = null;
+      } else {
+        _lastAddedName = null;
+        _lastErrorCode = value;
+      }
+    });
+  }
+
+  /// Если в кадре несколько кодов, предпочитаем тот, что уже видели в прошлом
+  /// кадре, — так стабильный код перепроверяется, а случайный обрывок нет.
+  String? _pickValue(BarcodeCapture capture) {
+    String? fallback;
+    for (final barcode in capture.barcodes) {
+      final rawValue = barcode.rawValue?.trim();
+      if (rawValue == null || rawValue.isEmpty) {
+        continue;
+      }
+      if (rawValue == _pendingValue) {
+        return rawValue;
+      }
+      fallback ??= rawValue;
+    }
+    return fallback;
   }
 
   @override
@@ -55,7 +147,9 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        title: const Text('Сканирование штрихкода'),
+        title: Text(widget.continuous
+            ? 'Серийное сканирование'
+            : 'Сканирование штрихкода'),
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
         actions: [
@@ -102,14 +196,99 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
               ),
             ),
           ),
-          const Align(
-            alignment: Alignment(0, 0.72),
+          Align(
+            alignment: const Alignment(0, 0.72),
             child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: 24),
-              child: Text(
-                'Наведите камеру на штрихкод товара',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white, fontSize: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.continuous && _lastAddedName != null) ...[
+                    _ScanFeedback(
+                      icon: Icons.check_circle_outline,
+                      color: const Color(0xFF16A34A),
+                      text: 'Добавлен: $_lastAddedName',
+                    ),
+                    const SizedBox(height: 8),
+                  ] else if (widget.continuous && _lastErrorCode != null) ...[
+                    _ScanFeedback(
+                      icon: Icons.error_outline,
+                      color: const Color(0xFFDC2626),
+                      text: 'Не найден: $_lastErrorCode',
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  Text(
+                    widget.continuous
+                        ? 'Товары добавляются в чек. Закройте сканер, когда закончите.'
+                        : 'Наведите камеру на штрихкод товара',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white, fontSize: 16),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (widget.continuous)
+            Align(
+              alignment: AlignmentDirectional.topStart,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.6),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    'Отсканировано: $_scannedCount',
+                    style: const TextStyle(
+                        color: Colors.white, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ScanFeedback extends StatelessWidget {
+  const _ScanFeedback({
+    required this.icon,
+    required this.color,
+    required this.text,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.75),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color, width: 1.5),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: color,
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
               ),
             ),
           ),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -107,6 +109,15 @@ class _SyncScreenState extends State<SyncScreen> {
       if (!mounted) return;
       setState(() => _statusMessage = 'Синхронизация отменена');
       _addLog('Синхронизация отменена', _SyncLogType.warning);
+    } on TimeoutException {
+      if (!mounted) return;
+      const message = 'Сервер MySQL не ответил вовремя. '
+          'Проверьте интернет и повторите синхронизацию.';
+      setState(() {
+        _errorMessage = message;
+        _statusMessage = 'Синхронизация завершилась с ошибкой';
+      });
+      _addLog('Ошибка: $message', _SyncLogType.error);
     } catch (error) {
       if (!mounted) return;
       setState(() {

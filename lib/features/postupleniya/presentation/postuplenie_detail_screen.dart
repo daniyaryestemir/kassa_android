@@ -5,6 +5,7 @@ import '../../../widgets/error_view.dart';
 import '../../../widgets/loading_view.dart';
 import '../data/receipt_models.dart';
 import '../data/receipts_repository.dart';
+import 'new_receipt_screen.dart';
 
 class PostuplenieDetailScreen extends StatefulWidget {
   const PostuplenieDetailScreen({
@@ -52,6 +53,20 @@ class _PostuplenieDetailScreenState extends State<PostuplenieDetailScreen> {
       _detail = localDetail;
       _isLoading = false;
     });
+  }
+
+  Future<void> _editReceipt() async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => NewReceiptScreen(receiptUuid: widget.receiptUuid),
+      ),
+    );
+    if (saved != true || !mounted) return;
+    await _loadDetail();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Накладная обновлена.')),
+    );
   }
 
   Future<void> _syncDetail({bool showBlockingError = false}) async {
@@ -106,6 +121,11 @@ class _PostuplenieDetailScreenState extends State<PostuplenieDetailScreen> {
       appBar: AppBar(
         title: const Text('Детали поступления'),
         actions: [
+          IconButton(
+            tooltip: 'Редактировать',
+            onPressed: _detail == null ? null : _editReceipt,
+            icon: const Icon(Icons.edit_outlined),
+          ),
           if (_isRefreshing)
             const Padding(
               padding: EdgeInsets.only(right: 16),
@@ -181,7 +201,7 @@ class _PostuplenieDetailScreenState extends State<PostuplenieDetailScreen> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                          'Дата: ${detail.receipt.date.isEmpty ? '-' : detail.receipt.date}'),
+                          'Дата: ${detail.receipt.date.isEmpty ? '-' : formatInvoiceDate(detail.receipt.date)}'),
                       const SizedBox(height: 12),
                       Row(
                         children: [

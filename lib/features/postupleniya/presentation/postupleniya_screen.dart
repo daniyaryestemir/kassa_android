@@ -126,6 +126,20 @@ class _PostupleniyaScreenState extends State<PostupleniyaScreen> {
     }
   }
 
+  Future<void> _editReceipt(String receiptUuid) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => NewReceiptScreen(receiptUuid: receiptUuid),
+      ),
+    );
+    if (saved != true || !mounted) return;
+    await _loadReceipts();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Накладная обновлена.')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -223,12 +237,28 @@ class _PostupleniyaScreenState extends State<PostupleniyaScreen> {
 
                 return RefreshIndicator(
                   onRefresh: _reload,
-                  child: ListView(
+                  child: ListView.separated(
                     padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
-                    children: [
-                      for (final receipt in _receipts)
-                        _ReceiptTile(item: receipt),
-                    ],
+                    itemCount: _receipts.length,
+                    separatorBuilder: (_, __) => const Divider(
+                      height: 1,
+                      thickness: 1,
+                      color: Color(0xFFEDF0EE),
+                    ),
+                    itemBuilder: (context, index) {
+                      final receipt = _receipts[index];
+                      return _ReceiptTile(
+                        item: receipt,
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => PostuplenieDetailScreen(
+                              receiptUuid: receipt.uuid,
+                            ),
+                          ),
+                        ),
+                        onEdit: () => _editReceipt(receipt.uuid),
+                      );
+                    },
                   ),
                 );
               },
@@ -241,54 +271,141 @@ class _PostupleniyaScreenState extends State<PostupleniyaScreen> {
 }
 
 class _ReceiptTile extends StatelessWidget {
-  const _ReceiptTile({required this.item});
+  const _ReceiptTile({
+    required this.item,
+    required this.onTap,
+    required this.onEdit,
+  });
 
   final ReceiptSummaryModel item;
+  final VoidCallback onTap;
+  final VoidCallback onEdit;
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: ListTile(
-        contentPadding: const EdgeInsets.all(16),
-        title: Text(
-          item.kontragent.isEmpty ? '-' : item.kontragent,
-          style: const TextStyle(fontWeight: FontWeight.w700),
-        ),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Text(
-            'Дата: ${item.date.isEmpty ? '-' : item.date}',
-          ),
-        ),
-        trailing: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.end,
+    return InkWell(
+      onTap: onTap,
+      onLongPress: onEdit,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 9),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              formatMoney(item.purchaseSum),
-              style: const TextStyle(fontWeight: FontWeight.w700),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    item.kontragent.isEmpty ? '-' : item.kontragent,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  _shortDateTime(item.date),
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: Colors.black54,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 4),
-            Text(
-              'Продажа: ${formatMoney(item.retailSum)}',
-              style: const TextStyle(
-                fontSize: 12,
-                color: Colors.black54,
-              ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                _MetricCell(label: 'зак', value: item.purchaseSum),
+                _MetricCell(label: 'опт', value: item.wholesaleSum),
+                _MetricCell(label: 'розн', value: item.retailSum),
+                _MetricCell(
+                  label: 'приб опт',
+                  value: item.wholesaleSum - item.purchaseSum,
+                  signed: true,
+                ),
+                _MetricCell(
+                  label: 'приб розн',
+                  value: item.retailSum - item.purchaseSum,
+                  signed: true,
+                ),
+              ],
             ),
           ],
         ),
-        onTap: () {
-          Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => PostuplenieDetailScreen(
-                receiptUuid: item.uuid,
-              ),
-            ),
-          );
-        },
       ),
     );
   }
 }
+
+class _MetricCell extends StatelessWidget {
+  const _MetricCell({
+    required this.label,
+    required this.value,
+    this.signed = false,
+  });
+
+  final String label;
+  final double value;
+  final bool signed;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = !signed
+        ? const Color(0xFF122019)
+        : value > 0
+            ? const Color(0xFF15803D)
+            : value < 0
+                ? const Color(0xFFBE123C)
+                : Colors.black54;
+    final text = signed
+        ? '${value > 0 ? '+' : value < 0 ? '-' : ''}${formatMoneyShort(value.abs())}'
+        : formatMoneyShort(value);
+
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 9,
+              height: 1.1,
+              color: Colors.black45,
+            ),
+          ),
+          const SizedBox(height: 1),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              text,
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.15,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _shortDateTime(String raw) {
+  final value = raw.trim();
+  final date = DateTime.tryParse(value);
+  if (date == null) {
+    return value.isEmpty ? '-' : value;
+  }
+  return '${_pad(date.day)}.${_pad(date.month)}.${_pad(date.year % 100)}'
+      ' ${_pad(date.hour)}:${_pad(date.minute)}';
+}
+
+String _pad(int value) => value.toString().padLeft(2, '0');

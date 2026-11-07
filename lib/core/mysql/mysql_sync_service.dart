@@ -1,14 +1,18 @@
 import 'dart:convert';
 
-import 'package:mysql1/mysql1.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../database/app_database.dart';
 import '../database/sync_state_store.dart';
+import '../utils/formatters.dart';
 import 'mysql_client.dart';
 import 'mysql_tables.dart';
 import '../sync/sync_progress.dart';
+
+/// Chunk sizes of the Windows sync (SYNC_PUSH_BATCH_SIZE, SQLITE_STATUS_BATCH_SIZE).
+const _pushBatchSize = 200;
+const _statusBatchSize = 500;
 
 class MySqlSyncResult {
   const MySqlSyncResult({
@@ -67,10 +71,14 @@ class MySqlSyncService {
       report(1, 'Подготовка локальных изменений');
       await _stageAppChanges(db);
       var changed = 0;
+      // `dolgi.cheki_uuid` has a foreign key to `cheki`, and checks are pushed
+      // after the mirror tables, so debts can only be pushed once they exist.
+      const deferredTables = {'dolgi'};
       for (final entry in mysqlTableFields.entries.indexed) {
         checkCancelled();
         final index = entry.$1;
         final table = entry.$2;
+        if (deferredTables.contains(table.key)) continue;
         report(index + 2, 'Синхронизация: ${table.key}');
         changed +=
             await _syncMirrorTable(db, connection, table.key, table.value);
@@ -84,14 +92,24 @@ class MySqlSyncService {
             where: "sync_status <> 'synced'");
       });
       checkCancelled();
-      report(totalSteps - 2, 'Обновление товаров');
+      report(totalSteps - 3, 'Обновление товаров');
       final products = await _applyProducts(db);
       checkCancelled();
-      report(totalSteps - 1, 'Обновление поступлений');
+      report(totalSteps - 2, 'Обновление поступлений');
       final receipts = await _applyReceipts(db);
       checkCancelled();
-      report(totalSteps, 'Отправка чеков кассы');
+      report(totalSteps - 1, 'Отправка чеков кассы');
       final checks = await _pushChecks(db, connection);
+      for (final name in deferredTables) {
+        checkCancelled();
+        report(totalSteps, 'Синхронизация: $name');
+        changed += await _syncMirrorTable(
+          db,
+          connection,
+          name,
+          mysqlTableFields[name]!,
+        );
+      }
       final now = DateTime.now().toIso8601String();
       final store = SyncStateStore(database: _database);
       await Future.wait([
@@ -109,17 +127,18 @@ class MySqlSyncService {
     });
   }
 
-  Future<Set<String>> _serverTables(MySqlConnection connection) async {
+  Future<Set<String>> _serverTables(TiDbConnection connection) async {
     final result = await connection.query('SHOW TABLES');
     return result.map((row) => row[0].toString()).toSet();
   }
 
   Future<void> _stageAppChanges(Database db) async {
     final now = DateTime.now().toIso8601String();
+    final batch = db.batch();
     final products =
         await db.query('products', where: "sync_status <> 'synced'");
     for (final product in products) {
-      await db.insert(
+      batch.insert(
           mysqlMirrorTable('tovary'),
           {
             'uuid': product['uuid'],
@@ -140,7 +159,7 @@ class MySqlSyncService {
           ? decoded.map((value) => '$value'.trim())
           : const Iterable<String>.empty();
       for (final barcode in barcodes.where((value) => value.isNotEmpty)) {
-        await db.insert(mysqlMirrorTable('dop_shtrih_kody'), {
+        batch.insert(mysqlMirrorTable('dop_shtrih_kody'), {
           'uuid': _uuid.v4(),
           'tovar_uuid': product['uuid'],
           'shtrih_kod': barcode,
@@ -153,12 +172,12 @@ class MySqlSyncService {
     final receipts =
         await db.query('receipts', where: "sync_status <> 'synced'");
     for (final receipt in receipts) {
-      await db.insert(
+      batch.insert(
           mysqlMirrorTable('postupleniya'),
           {
             'uuid': receipt['uuid'],
             'kontragent': receipt['kontragent'],
-            'data': receipt['data'],
+            'data': formatInvoiceDate(receipt['data']?.toString() ?? ''),
             'summa_postupleni': receipt['summa_postupleni'],
             'summa_prodazhi': receipt['summa_prodazhi'],
             'summa_optom': receipt['summa_optom'],
@@ -171,7 +190,7 @@ class MySqlSyncService {
     final items =
         await db.query('receipt_items', where: "sync_status <> 'synced'");
     for (final item in items) {
-      await db.insert(
+      batch.insert(
           mysqlMirrorTable('spisok_postupleniy'),
           {
             'uuid': item['uuid'],
@@ -187,66 +206,189 @@ class MySqlSyncService {
           },
           conflictAlgorithm: ConflictAlgorithm.replace);
     }
+    await batch.commit(noResult: true);
   }
 
-  Future<int> _syncMirrorTable(Database db, MySqlConnection connection,
+  Future<int> _syncMirrorTable(Database db, TiDbConnection connection,
       String table, List<String> fields) async {
     final mirror = mysqlMirrorTable(table);
-    final pending = await db.query(mirror, where: "sync_status <> 'synced'");
-    for (final row in pending) {
-      await _upsert(connection, table, fields, row);
-    }
+    await _pushMirrorRows(db, connection, table, fields, mirror);
 
     final result = await connection.query(
       'SELECT ${fields.map(_quote).join(', ')} FROM ${_quote(table)}',
     );
+
+    // Windows reads the local table once and diffs in memory; asking SQLite
+    // about every server row separately is what made Android crawl.
+    final localRows = await db
+        .query(mirror, columns: ['uuid', 'last_modified', 'sync_status']);
+    final localByUuid = <String, Map<String, Object?>>{};
+    for (final row in localRows) {
+      final uuid = row['uuid']?.toString() ?? '';
+      if (uuid.isNotEmpty) localByUuid[uuid] = row;
+    }
+
+    final remoteUuids = <String>{};
+    final batch = db.batch();
     var changed = 0;
-    await db.transaction((transaction) async {
-      for (final sourceRow in result) {
-        final row = <String, Object?>{};
-        for (var index = 0; index < fields.length; index++) {
-          row[fields[index]] = _sqliteValue(sourceRow[index]);
-        }
-        final uuid = row['uuid']?.toString() ?? '';
-        if (uuid.isEmpty) continue;
-        final current = await transaction.query(
-          mirror,
-          columns: ['sync_status'],
-          where: 'uuid = ?',
-          whereArgs: [uuid],
-          limit: 1,
-        );
-        if (current.isNotEmpty && current.first['sync_status'] != 'synced') {
-          continue;
-        }
-        row['sync_status'] = 'synced';
-        await transaction.insert(
-          mirror,
-          row,
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-        changed++;
+    for (final sourceRow in result) {
+      final row = <String, Object?>{};
+      for (var index = 0; index < fields.length; index++) {
+        row[fields[index]] = _sqliteValue(sourceRow[index]);
       }
-    });
+      final uuid = row['uuid']?.toString() ?? '';
+      if (uuid.isEmpty) continue;
+      remoteUuids.add(uuid);
+      final local = localByUuid[uuid];
+      // Local pending edits win until the server confirms them; the pushed
+      // rows were already stamped as synced above.
+      if (local != null && _isPending(local['sync_status'])) continue;
+      if (local != null &&
+          !_remoteIsNewer(
+            _modifiedKey(row['last_modified']),
+            _modifiedKey(local['last_modified']),
+          )) {
+        continue;
+      }
+      row['sync_status'] = 'synced';
+      batch.insert(mirror, row, conflictAlgorithm: ConflictAlgorithm.replace);
+      changed++;
+    }
+
+    // Rows removed on the server (for example, a quick button cleared in
+    // Windows) must disappear locally as well. Pending local edits stay.
+    final stale = <String>[];
+    for (final entry in localByUuid.entries) {
+      if (!_isPending(entry.value['sync_status']) &&
+          !remoteUuids.contains(entry.key)) {
+        stale.add(entry.key);
+      }
+    }
+    for (var start = 0; start < stale.length; start += _statusBatchSize) {
+      final chunk = _chunk(stale, start, _statusBatchSize);
+      batch.delete(mirror,
+          where: 'uuid IN (${_placeholders(chunk.length)})', whereArgs: chunk);
+    }
+    await batch.commit(noResult: true);
     return changed;
   }
 
-  Future<void> _upsert(MySqlConnection connection, String table,
-      List<String> fields, Map<String, Object?> row) async {
-    final columns = fields.map(_quote).join(', ');
-    final placeholders = List.filled(fields.length, '?').join(', ');
+  Future<void> _pushMirrorRows(Database db, TiDbConnection connection,
+      String table, List<String> fields, String mirror) async {
+    final pending = await db.query(mirror, where: "sync_status <> 'synced'");
+    if (pending.isEmpty) return;
+
+    // Points updated before the first pull have no remote id yet. Inserting
+    // without it would create a duplicate client, so the ids are read from the
+    // server in one query; an unknown client waits for the next sync.
+    Map<String, Object?>? clientIds;
+    if (table == 'clients' && pending.any((row) => _isBlank(row['id']))) {
+      final remote =
+          await connection.query('SELECT `uuid`, `id` FROM `clients`');
+      clientIds = {for (final row in remote) '${row[0]}': row[1]};
+    }
+
+    final rows = <Map<String, Object?>>[];
+    final resolvedIds = <String, Object?>{};
+    for (final row in pending) {
+      if (table == 'clients' && _isBlank(row['id'])) {
+        final remoteId = clientIds?[row['uuid']?.toString() ?? ''];
+        if (_isBlank(remoteId)) continue;
+        row['id'] = remoteId;
+        resolvedIds['${row['uuid']}'] = remoteId;
+      }
+      rows.add(row);
+    }
+    if (rows.isEmpty) return;
+
+    if (resolvedIds.isNotEmpty) {
+      final batch = db.batch();
+      resolvedIds.forEach((uuid, id) {
+        batch.update(mirror, {'id': id}, where: 'uuid = ?', whereArgs: [uuid]);
+      });
+      await batch.commit(noResult: true);
+    }
+
+    await _upsertRows(connection, table, fields, rows);
+    // The rows are on the server. Without this the pull below would keep
+    // skipping them, and every later sync would re-push stale values.
+    await _markSynced(db, mirror, rows.map((row) => '${row['uuid']}'));
+  }
+
+  /// One statement per chunk instead of one per row, like upsert_sync_rows().
+  Future<void> _upsertRows(TiDbConnection connection, String table,
+      List<String> fields, List<Map<String, Object?>> rows) async {
+    if (rows.isEmpty) return;
+    final columns = [...fields, 'sync_status'];
+    final quotedColumns = columns.map(_quote).join(', ');
+    final record = '(${_placeholders(columns.length)})';
     final assignments = [
       for (final field in fields.where((field) => field != 'uuid'))
         '${_quote(field)} = VALUES(${_quote(field)})',
-      "`sync_status` = 'synced'",
+      '`sync_status` = VALUES(`sync_status`)',
     ].join(', ');
-    final values = [for (final field in fields) row[field]];
-    await connection.query(
-      'INSERT INTO ${_quote(table)} ($columns, `sync_status`) '
-      "VALUES ($placeholders, 'synced') ON DUPLICATE KEY UPDATE $assignments",
-      values,
-    );
+
+    for (var start = 0; start < rows.length; start += _pushBatchSize) {
+      final chunk = _chunk(rows, start, _pushBatchSize);
+      final values = <Object?>[];
+      for (final row in chunk) {
+        for (final field in fields) {
+          values.add(row[field]);
+        }
+        values.add('synced');
+      }
+      await connection.query(
+        'INSERT INTO ${_quote(table)} ($quotedColumns) VALUES '
+        '${List.filled(chunk.length, record).join(', ')} '
+        'ON DUPLICATE KEY UPDATE $assignments',
+        values,
+      );
+    }
   }
+
+  Future<void> _markSynced(Database db, String table, Iterable<String> uuids,
+      {Map<String, Object?> extra = const {}}) async {
+    final list = uuids.where((uuid) => uuid.isNotEmpty).toList(growable: false);
+    if (list.isEmpty) return;
+    final batch = db.batch();
+    for (var start = 0; start < list.length; start += _statusBatchSize) {
+      final chunk = _chunk(list, start, _statusBatchSize);
+      batch.update(table, {'sync_status': 'synced', ...extra},
+          where: 'uuid IN (${_placeholders(chunk.length)})', whereArgs: chunk);
+    }
+    await batch.commit(noResult: true);
+  }
+
+  static List<T> _chunk<T>(List<T> items, int start, int size) => items.sublist(
+      start, start + size > items.length ? items.length : start + size);
+
+  static String _placeholders(int count) => List.filled(count, '?').join(', ');
+
+  /// Same rule as has_local_changes() in the Windows sync_helpers: anything the
+  /// server has not confirmed still counts as a local edit.
+  static bool _isPending(Object? status) =>
+      '${status ?? 'pending'}'.trim().toLowerCase() != 'synced';
+
+  static bool _remoteIsNewer(String remote, String local) =>
+      remote.isNotEmpty && (local.isEmpty || remote.compareTo(local) > 0);
+
+  /// parse_datetime() equivalent: ISO and 'yyyy-MM-dd HH:mm:ss' spellings of
+  /// the same instant must compare equal, so both reduce to digit strings.
+  static String _modifiedKey(Object? value) {
+    final raw = value is DateTime
+        ? value.toIso8601String()
+        : value?.toString().trim() ?? '';
+    final digits = raw
+        .split(RegExp('[^0-9]'))
+        .where((part) => part.isNotEmpty)
+        .take(6)
+        .join();
+    if (digits.length < 8) return '';
+    return digits.padRight(14, '0').substring(0, 14);
+  }
+
+  static bool _isBlank(Object? value) =>
+      value == null || '$value'.trim().isEmpty;
 
   Future<int> _applyProducts(Database db) async {
     final products = await db.query(mysqlMirrorTable('tovary'));
@@ -262,96 +404,123 @@ class MySqlSyncService {
         (barcodes[productUuid] ??= []).add(barcode);
       }
     }
-    await db.transaction((transaction) async {
-      await transaction.delete('products', where: "sync_status = 'synced'");
-      for (final row in products) {
-        final uuid = row['uuid']?.toString() ?? '';
-        if (uuid.isEmpty) continue;
-        final productBarcodes = barcodes[uuid] ?? const <String>[];
-        await transaction.insert(
-            'products',
-            {
-              'uuid': uuid,
-              'last_modified': row['last_modified']?.toString() ?? '',
-              'sync_status': 'synced',
-              'is_deleted': _asInt(row['is_deleted']),
-              'nazvanie': row['nazvanie']?.toString() ?? '',
-              'kolichestvo': _asDouble(row['kolichestvo']),
-              'tsena_zakupki': _asDouble(row['tsena_zakupki']),
-              'tsena_prodazhi': _asDouble(row['tsena_prodazhi']),
-              'tsena_optom': _asDouble(row['tsena_optom']),
-              'category': row['category']?.toString() ?? '',
-              'primary_barcode':
-                  productBarcodes.isEmpty ? '' : productBarcodes.first,
-              'barcodes_json': jsonEncode(productBarcodes),
-            },
-            conflictAlgorithm: ConflictAlgorithm.replace);
-      }
-    });
+    final batch = db.batch();
+    batch.delete('products', where: "sync_status = 'synced'");
+    for (final row in products) {
+      final uuid = row['uuid']?.toString() ?? '';
+      if (uuid.isEmpty) continue;
+      final productBarcodes = barcodes[uuid] ?? const <String>[];
+      batch.insert(
+          'products',
+          {
+            'uuid': uuid,
+            'last_modified': row['last_modified']?.toString() ?? '',
+            'sync_status': 'synced',
+            'is_deleted': _asInt(row['is_deleted']),
+            'nazvanie': row['nazvanie']?.toString() ?? '',
+            'kolichestvo': _asDouble(row['kolichestvo']),
+            'tsena_zakupki': _asDouble(row['tsena_zakupki']),
+            'tsena_prodazhi': _asDouble(row['tsena_prodazhi']),
+            'tsena_optom': _asDouble(row['tsena_optom']),
+            'category': row['category']?.toString() ?? '',
+            'primary_barcode':
+                productBarcodes.isEmpty ? '' : productBarcodes.first,
+            'barcodes_json': jsonEncode(productBarcodes),
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+    await batch.commit(noResult: true);
     return products.length;
   }
 
   Future<int> _applyReceipts(Database db) async {
     final receipts = await db.query(mysqlMirrorTable('postupleniya'));
     final items = await db.query(mysqlMirrorTable('spisok_postupleniy'));
-    await db.transaction((transaction) async {
-      await transaction.delete('receipt_items',
-          where: "sync_status = 'synced'");
-      await transaction.delete('receipts', where: "sync_status = 'synced'");
-      for (final receipt in receipts) {
-        final uuid = receipt['uuid']?.toString() ?? '';
-        if (uuid.isEmpty) continue;
-        await transaction.insert('receipts', {
-          'uuid': uuid,
-          'last_modified': receipt['last_modified']?.toString() ?? '',
-          'sync_status': 'synced',
-          'is_deleted': _asInt(receipt['is_deleted']),
-          'kontragent': receipt['kontragent']?.toString() ?? '',
-          'data': receipt['data']?.toString() ?? '',
-          'summa_postupleni': _asDouble(receipt['summa_postupleni']),
-          'summa_prodazhi': _asDouble(receipt['summa_prodazhi']),
-          'summa_optom': _asDouble(receipt['summa_optom']),
-        });
-      }
-      for (final item in items) {
-        final uuid = item['uuid']?.toString() ?? '';
-        if (uuid.isEmpty) continue;
-        final quantity = _asDouble(item['kolichestvo']);
-        final cost = _asDouble(item['tsena_zakupki']);
-        final retail = _asDouble(item['tsena_prodazhi']);
-        await transaction.insert('receipt_items', {
-          'uuid': uuid,
-          'receipt_uuid': item['postuplenie_uuid']?.toString() ?? '',
-          'last_modified': item['last_modified']?.toString() ?? '',
-          'sync_status': 'synced',
-          'is_deleted': _asInt(item['is_deleted']),
-          'nazvanie': item['nazvanie']?.toString() ?? '',
-          'kolichestvo': quantity,
-          'tsena_zakupki': cost,
-          'tsena_prodazhi': retail,
-          'tsena_optom': _asDouble(item['tsena_optom']),
-          'summa_zakupki': quantity * cost,
-          'summa_prodazhi_itogo': quantity * retail,
-        });
-      }
-    });
+    final batch = db.batch();
+    batch.delete('receipt_items', where: "sync_status = 'synced'");
+    batch.delete('receipts', where: "sync_status = 'synced'");
+    for (final receipt in receipts) {
+      final uuid = receipt['uuid']?.toString() ?? '';
+      if (uuid.isEmpty) continue;
+      batch.insert('receipts', {
+        'uuid': uuid,
+        'last_modified': receipt['last_modified']?.toString() ?? '',
+        'sync_status': 'synced',
+        'is_deleted': _asInt(receipt['is_deleted']),
+        'kontragent': receipt['kontragent']?.toString() ?? '',
+        'data': formatInvoiceDate(receipt['data']?.toString() ?? ''),
+        'summa_postupleni': _asDouble(receipt['summa_postupleni']),
+        'summa_prodazhi': _asDouble(receipt['summa_prodazhi']),
+        'summa_optom': _asDouble(receipt['summa_optom']),
+      });
+    }
+    for (final item in items) {
+      final uuid = item['uuid']?.toString() ?? '';
+      if (uuid.isEmpty) continue;
+      final quantity = _asDouble(item['kolichestvo']);
+      final cost = _asDouble(item['tsena_zakupki']);
+      final retail = _asDouble(item['tsena_prodazhi']);
+      batch.insert('receipt_items', {
+        'uuid': uuid,
+        'receipt_uuid': item['postuplenie_uuid']?.toString() ?? '',
+        'last_modified': item['last_modified']?.toString() ?? '',
+        'sync_status': 'synced',
+        'is_deleted': _asInt(item['is_deleted']),
+        'nazvanie': item['nazvanie']?.toString() ?? '',
+        'kolichestvo': quantity,
+        'tsena_zakupki': cost,
+        'tsena_prodazhi': retail,
+        'tsena_optom': _asDouble(item['tsena_optom']),
+        'summa_zakupki': quantity * cost,
+        'summa_prodazhi_itogo': quantity * retail,
+      });
+    }
+    await batch.commit(noResult: true);
     return receipts.length;
   }
 
-  Future<int> _pushChecks(Database db, MySqlConnection connection) async {
+  Future<int> _pushChecks(Database db, TiDbConnection connection) async {
     final checks =
         await db.query('local_checks', where: "sync_status <> 'synced'");
-    var synced = 0;
+    if (checks.isEmpty) return 0;
+    // `cheki.klient_id` and `transactions.client_id` reference the numeric
+    // auto-increment id of `clients`, not its uuid. One read beats a query
+    // per check.
+    final clientRows =
+        await db.query(mysqlMirrorTable('clients'), columns: ['uuid', 'id']);
+    final clientIds = <String, Object?>{};
+    for (final row in clientRows) {
+      final uuid = row['uuid']?.toString().trim() ?? '';
+      if (uuid.isNotEmpty && !_isBlank(row['id'])) clientIds[uuid] = row['id'];
+    }
+
+    final now = DateTime.now();
+    final rows = <Map<String, Object?>>[];
     for (final check in checks) {
       final payload = jsonDecode(check['payload_json']?.toString() ?? '{}');
       if (payload is! Map<String, dynamic>) continue;
-      final items = payload['items'] ?? const [];
-      final values = <String, Object?>{
+      final saleMode = payload['sale_mode']?.toString() ?? 'retail';
+      final items = (payload['items'] as List<dynamic>? ?? const <dynamic>[])
+          .whereType<Map>()
+          .map((raw) {
+        final item = Map<String, dynamic>.from(raw);
+        // The Windows report and sales history read `sale_price` from every
+        // check item; Android checks used to omit it and were skipped there.
+        item.putIfAbsent(
+          'sale_price',
+          () => saleMode == 'wholesale'
+              ? item['wholesale_price'] ?? item['retail_price'] ?? 0
+              : item['retail_price'] ?? item['wholesale_price'] ?? 0,
+        );
+        return item;
+      }).toList(growable: false);
+      final clientUuid = payload['client_uuid']?.toString().trim() ?? '';
+      rows.add({
         'uuid': check['uuid'],
-        'data': check['data'],
+        'data': _mysqlDateTime(check['data']),
         'tovary': jsonEncode(items),
         'summa': check['summa'],
-        'oplata': check['oplata'],
+        'oplata': _remotePaymentMethod(check['oplata']),
         'skidka': 0,
         'total_cost': 0,
         'total_gross_profit': 0,
@@ -362,31 +531,62 @@ class MySqlSyncService {
         'spent_bonuses': payload['bonus_amount'] ?? 0,
         'vnesennaya_summa': payload['paid_amount'] ?? 0,
         'sdacha': payload['change_amount'] ?? 0,
-        'klient_id': null,
-        'last_modified': DateTime.now().toIso8601String(),
+        'klient_id': clientIds[clientUuid] ?? payload['client_id'],
+        'last_modified': _mysqlDateTime(now),
         'is_deleted': 0,
-      };
-      await _upsert(connection, 'cheki', mysqlTableFields['cheki']!, values);
-      await db.update(
-          'local_checks',
-          {
-            'sync_status': 'synced',
-            'last_attempt_at': DateTime.now().toIso8601String(),
-            'last_error': '',
-          },
-          where: 'uuid = ?',
-          whereArgs: [check['uuid']]);
-      synced++;
+      });
     }
-    return synced;
+    await _upsertRows(connection, 'cheki', mysqlTableFields['cheki']!, rows);
+    await _markSynced(
+      db,
+      'local_checks',
+      rows.map((row) => '${row['uuid']}'),
+      extra: {
+        'last_attempt_at': now.toIso8601String(),
+        'last_error': '',
+      },
+    );
+    return rows.length;
   }
 
   static String _quote(String value) => '`${value.replaceAll('`', '``')}`';
+
+  /// Windows stores the payment method as the dialog label, and reports group
+  /// checks by it, so local `cash`/`card`/`mixed` values are translated.
+  static String _remotePaymentMethod(Object? value) {
+    final raw = value?.toString().trim() ?? '';
+    switch (raw.toLowerCase()) {
+      case 'cash':
+      case 'наличные':
+        return 'Наличные';
+      case 'card':
+      case 'карта':
+        return 'Карта';
+      case 'mixed':
+      case 'смешанный':
+        return 'Смешанный';
+      case 'debt':
+      case 'в долг':
+        return 'В долг';
+      case 'bonus':
+      case 'бонус':
+        return 'Бонус';
+      default:
+        return raw;
+    }
+  }
+
+  /// MySQL stores check dates as 'yyyy-MM-dd HH:mm:ss' (Windows format).
+  static String _mysqlDateTime(Object? value) {
+    final raw = value?.toString().trim() ?? '';
+    if (raw.isEmpty) return '';
+    final normalized = raw.replaceFirst('T', ' ');
+    final dot = normalized.indexOf('.');
+    return dot == -1 ? normalized : normalized.substring(0, dot);
+  }
+
   static Object? _sqliteValue(Object? value) {
     if (value is DateTime) return value.toIso8601String();
-    // mysql1 may return TEXT/LONGTEXT fields as Blob. SQLite cannot bind the
-    // driver's Blob object, while the mirrored fields are stored as text.
-    if (value is Blob) return value.toString();
     return value;
   }
 

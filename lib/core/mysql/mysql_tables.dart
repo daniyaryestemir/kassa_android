@@ -53,7 +53,15 @@ const mysqlTableFields = <String, List<String>>{
     'last_modified',
     'is_deleted'
   ],
-  'clients': ['uuid', 'name', 'phone', 'points', 'last_modified', 'is_deleted'],
+  'clients': [
+    'uuid',
+    'id',
+    'name',
+    'phone',
+    'points',
+    'last_modified',
+    'is_deleted'
+  ],
   'transactions': [
     'uuid',
     'client_id',

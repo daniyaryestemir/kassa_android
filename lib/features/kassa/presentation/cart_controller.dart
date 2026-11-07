@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../data/payment_models.dart';
+
 class CartItem {
   CartItem({
     required this.uuid,
@@ -61,6 +63,8 @@ class CartController extends ChangeNotifier {
     final uuid = product['uuid'].toString();
     final current = _items[uuid];
     if (current != null) {
+      // Переставляем в конец: только что добавленный товар всегда виден снизу.
+      _items.remove(uuid);
       _items[uuid] = current.copyWith(quantity: current.quantity + 1);
       notifyListeners();
       return;
@@ -117,6 +121,18 @@ class CartController extends ChangeNotifier {
     notifyListeners();
   }
 
+  CartItem? remove(String uuid) {
+    final removed = _items.remove(uuid);
+    if (removed != null) notifyListeners();
+    return removed;
+  }
+
+  void restore(CartItem? item) {
+    if (item == null || _items.containsKey(item.uuid)) return;
+    _items[item.uuid] = item;
+    notifyListeners();
+  }
+
   void clear() {
     _items.clear();
     notifyListeners();
@@ -124,19 +140,22 @@ class CartController extends ChangeNotifier {
 
   Map<String, dynamic> toCheckoutPayload({
     required String saleMode,
-    required String paymentMethod,
+    required PaymentDetails payment,
   }) {
-    final total = totalAmount(saleMode);
     return {
       'sale_mode': saleMode,
-      'payment_method': paymentMethod,
-      'cash_amount': paymentMethod == 'cash' ? total : 0,
-      'card_amount': paymentMethod == 'card' ? total : 0,
-      'debt_amount': paymentMethod == 'debt' ? total : 0,
-      'bonus_amount': paymentMethod == 'bonus' ? total : 0,
-      'paid_amount': total,
-      'change_amount': 0,
-      'client_debt': '',
+      'payment_method': payment.method,
+      'cash_amount': payment.cashAmount,
+      'card_amount': payment.cardAmount,
+      'debt_amount': payment.debtAmount,
+      'bonus_amount': payment.bonusAmount,
+      'paid_amount': payment.paidAmount,
+      'change_amount': payment.changeAmount,
+      'client_debt': payment.debtClient?.name ?? '',
+      'client_uuid': payment.client?.uuid ?? '',
+      'client_id': payment.client?.remoteId,
+      'points_earned': payment.pointsEarned,
+      'points_spent': payment.pointsSpent,
       'items': items
           .map(
             (item) => {

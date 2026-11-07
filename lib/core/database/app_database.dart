@@ -1,5 +1,6 @@
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
 
 import '../mysql/mysql_tables.dart';
 
@@ -20,7 +21,7 @@ class AppDatabase {
 
     _database = await openDatabase(
       path,
-      version: 6,
+      version: 8,
       onCreate: (db, version) async {
         await _createSchema(db);
       },
@@ -39,6 +40,12 @@ class AppDatabase {
         }
         if (oldVersion < 6) {
           await _createMysqlMirrorTables(db);
+        }
+        if (oldVersion < 7) {
+          await _upgradeMirrorClientId(db);
+        }
+        if (oldVersion < 8) {
+          await _repairReceiptItemUuids(db);
         }
       },
     );
@@ -171,6 +178,37 @@ class AppDatabase {
     await db.execute(
       'ALTER TABLE local_checks ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0',
     );
+  }
+
+  /// The remote `clients` table has both `uuid` and the auto-increment `id`.
+  /// Checks and transactions reference that numeric id, so the mirror keeps it.
+  Future<void> _upgradeMirrorClientId(Database db) async {
+    await _createMysqlMirrorTables(db);
+    final columns = await db.rawQuery('PRAGMA table_info(mysql_clients)');
+    final hasId = columns.any((column) => column['name'] == 'id');
+    if (!hasId) {
+      await db.execute('ALTER TABLE mysql_clients ADD COLUMN id TEXT');
+    }
+  }
+
+  /// Receipt items used to be keyed as `<receipt_uuid>-item-<index>`, which is
+  /// longer than the remote `uuid` column, so those rows never synced.
+  Future<void> _repairReceiptItemUuids(Database db) async {
+    final rows = await db.rawQuery(
+      'SELECT uuid FROM receipt_items WHERE length(uuid) <> 36',
+    );
+    final mirror = mysqlMirrorTable('spisok_postupleniy');
+    for (final row in rows) {
+      final oldUuid = row['uuid'].toString();
+      await db.transaction((transaction) async {
+        await transaction.rawUpdate(
+          'UPDATE receipt_items SET uuid = ?, sync_status = ? WHERE uuid = ?',
+          [const Uuid().v4(), 'pending', oldUuid],
+        );
+        await transaction.delete(mirror,
+            where: 'uuid = ?', whereArgs: [oldUuid]);
+      });
+    }
   }
 
   Future<void> _createMysqlMirrorTables(Database db) async {

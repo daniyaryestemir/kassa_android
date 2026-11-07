@@ -1,37 +1,48 @@
 import 'package:flutter/material.dart';
 
+import '../core/auth/user_session.dart';
+import '../features/auth/presentation/accounts_screen.dart';
+import '../features/checks/presentation/checks_screen.dart';
 import '../features/dashboard/presentation/dashboard_screen.dart';
 import '../features/kassa/presentation/kassa_screen.dart';
-import '../features/kassa/presentation/kassa_sync_screen.dart';
 import '../features/nomenklatura/presentation/nomenklatura_screen.dart';
 import '../features/otchety/presentation/otchety_screen.dart';
 import '../features/postupleniya/presentation/postupleniya_screen.dart';
 import '../features/print_queue/presentation/print_queue_screen.dart';
+import '../features/quick_products/presentation/quick_products_editor_screen.dart';
+import '../features/settings/presentation/mysql_diagnostics_screen.dart';
 import '../features/settings/presentation/settings_screen.dart';
 import '../features/sync/presentation/sync_screen.dart';
 
 class AppRouter {
   static const home = '/';
+  static const checks = '/checks';
   static const otchety = '/otchety';
   static const printQueue = '/print-queue';
   static const settings = '/settings';
-  static const kassaSync = '/kassa-sync';
   static const sync = '/sync';
+  static const accounts = '/accounts';
+  static const mysqlDiagnostics = '/mysql-diagnostics';
 
   static Route<dynamic> onGenerateRoute(RouteSettings settings) {
     switch (settings.name) {
       case home:
         return MaterialPageRoute(builder: (_) => const HomeShell());
+      case checks:
+        return MaterialPageRoute(builder: (_) => const ChecksScreen());
       case otchety:
         return MaterialPageRoute(builder: (_) => const OtchetyScreen());
       case printQueue:
         return MaterialPageRoute(builder: (_) => const PrintQueueScreen());
       case AppRouter.settings:
         return MaterialPageRoute(builder: (_) => const SettingsScreen());
-      case AppRouter.kassaSync:
-        return MaterialPageRoute(builder: (_) => const KassaSyncScreen());
       case AppRouter.sync:
         return MaterialPageRoute(builder: (_) => const SyncScreen());
+      case AppRouter.accounts:
+        return MaterialPageRoute(builder: (_) => const AccountsScreen());
+      case AppRouter.mysqlDiagnostics:
+        return MaterialPageRoute(
+            builder: (_) => const MySqlDiagnosticsScreen());
       default:
         return MaterialPageRoute(builder: (_) => const HomeShell());
     }
@@ -46,23 +57,60 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
-  int _currentIndex = 0;
-
-  final _screens = const [
-    DashboardScreen(),
-    KassaScreen(),
-    PostupleniyaScreen(),
-    NomenklaturaScreen(),
-    MoreScreen(),
+  static const _adminTabs = [
+    _HomeTab('dashboard', Icons.home_outlined, 'Главная', DashboardScreen()),
+    _HomeTab('kassa', Icons.point_of_sale_outlined, 'Касса', KassaScreen()),
+    _HomeTab('postupleniya', Icons.inventory_2_outlined, 'Поступления',
+        PostupleniyaScreen()),
+    _HomeTab('nomenklatura', Icons.list_alt_outlined, 'Товары',
+        NomenklaturaScreen()),
+    _HomeTab('more', Icons.more_horiz, 'Еще', MoreScreen()),
   ];
+
+  static const _cashierTabs = [
+    _HomeTab('kassa', Icons.point_of_sale_outlined, 'Касса', KassaScreen()),
+    _HomeTab('more', Icons.more_horiz, 'Еще', MoreScreen()),
+  ];
+
+  String? _selectedKey;
+
+  @override
+  void initState() {
+    super.initState();
+    UserSession.instance.addListener(_onRoleChanged);
+  }
+
+  @override
+  void dispose() {
+    UserSession.instance.removeListener(_onRoleChanged);
+    super.dispose();
+  }
+
+  void _onRoleChanged() {
+    if (mounted) setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) {
+    final tabs = UserSession.instance.isAdmin ? _adminTabs : _cashierTabs;
+    var index = tabs.indexWhere((tab) => tab.key == _selectedKey);
+    if (index < 0) index = 0;
+
     return Scaffold(
-      body: IndexedStack(index: _currentIndex, children: _screens),
+      body: IndexedStack(
+        index: index,
+        children: [
+          // Ключи держат состояние экранов при смене роли, когда вкладки
+          // сдвигаются: корзина кассы не должна обнуляться.
+          for (final tab in tabs)
+            KeyedSubtree(key: ValueKey(tab.key), child: tab.screen),
+        ],
+      ),
       bottomNavigationBar: _HomeNavigationBar(
-        currentIndex: _currentIndex,
-        onDestinationSelected: (index) => setState(() => _currentIndex = index),
+        tabs: tabs,
+        currentIndex: index,
+        onDestinationSelected: (selected) =>
+            setState(() => _selectedKey = tabs[selected].key),
       ),
     );
   }
@@ -70,20 +118,14 @@ class _HomeShellState extends State<HomeShell> {
 
 class _HomeNavigationBar extends StatelessWidget {
   const _HomeNavigationBar({
+    required this.tabs,
     required this.currentIndex,
     required this.onDestinationSelected,
   });
 
+  final List<_HomeTab> tabs;
   final int currentIndex;
   final ValueChanged<int> onDestinationSelected;
-
-  static const _destinations = [
-    _HomeNavigationDestination(Icons.home_outlined, 'Главная'),
-    _HomeNavigationDestination(Icons.point_of_sale_outlined, 'Касса'),
-    _HomeNavigationDestination(Icons.inventory_2_outlined, 'Поступления'),
-    _HomeNavigationDestination(Icons.list_alt_outlined, 'Товары'),
-    _HomeNavigationDestination(Icons.more_horiz, 'Еще'),
-  ];
 
   @override
   Widget build(BuildContext context) {
@@ -97,13 +139,13 @@ class _HomeNavigationBar extends StatelessWidget {
           height: 80,
           child: Row(
             children: [
-              for (var index = 0; index < _destinations.length; index++)
+              for (var index = 0; index < tabs.length; index++)
                 Expanded(
-                  // The longer middle label needs a little more room than the
+                  // The longer labels need a little more room than the
                   // surrounding destinations on narrow phones.
-                  flex: index == 2 ? 12 : 10,
+                  flex: tabs[index].label.length > 7 ? 12 : 10,
                   child: _HomeNavigationItem(
-                    destination: _destinations[index],
+                    tab: tabs[index],
                     selected: currentIndex == index,
                     selectedColor: colorScheme.primary,
                     onTap: () => onDestinationSelected(index),
@@ -119,13 +161,13 @@ class _HomeNavigationBar extends StatelessWidget {
 
 class _HomeNavigationItem extends StatelessWidget {
   const _HomeNavigationItem({
-    required this.destination,
+    required this.tab,
     required this.selected,
     required this.selectedColor,
     required this.onTap,
   });
 
-  final _HomeNavigationDestination destination;
+  final _HomeTab tab;
   final bool selected;
   final Color selectedColor;
   final VoidCallback onTap;
@@ -143,12 +185,12 @@ class _HomeNavigationItem extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(destination.icon, color: color),
+            Icon(tab.icon, color: color),
             const SizedBox(height: 4),
             FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(
-                destination.label,
+                tab.label,
                 maxLines: 1,
                 style: TextStyle(
                   color: color,
@@ -164,11 +206,13 @@ class _HomeNavigationItem extends StatelessWidget {
   }
 }
 
-class _HomeNavigationDestination {
-  const _HomeNavigationDestination(this.icon, this.label);
+class _HomeTab {
+  const _HomeTab(this.key, this.icon, this.label, this.screen);
 
+  final String key;
   final IconData icon;
   final String label;
+  final Widget screen;
 }
 
 class MoreScreen extends StatelessWidget {
@@ -176,47 +220,86 @@ class MoreScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Еще')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          _MoreTile(
-            title: 'Синхронизация',
-            subtitle: 'Общий статус данных и ручной запуск sync',
-            icon: Icons.sync_outlined,
-            onTap: () => Navigator.of(context).pushNamed(AppRouter.sync),
+    return AnimatedBuilder(
+      animation: UserSession.instance,
+      builder: (context, _) {
+        final isAdmin = UserSession.instance.isAdmin;
+        return Scaffold(
+          appBar: AppBar(title: const Text('Еще')),
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              _MoreTile(
+                title: 'Учетные записи',
+                subtitle: 'Администратор и кассир: права и вход по паролю',
+                icon: Icons.manage_accounts_outlined,
+                onTap: () =>
+                    Navigator.of(context).pushNamed(AppRouter.accounts),
+              ),
+              const SizedBox(height: 12),
+              _MoreTile(
+                title: 'Синхронизация',
+                subtitle: 'Общий статус данных и ручной запуск sync',
+                icon: Icons.sync_outlined,
+                onTap: () => Navigator.of(context).pushNamed(AppRouter.sync),
+              ),
+              const SizedBox(height: 12),
+              _MoreTile(
+                title: 'Чеки',
+                subtitle: 'История продаж за период и детали чеков',
+                icon: Icons.receipt_long_outlined,
+                onTap: () => Navigator.of(context).pushNamed(AppRouter.checks),
+              ),
+              const SizedBox(height: 12),
+              _MoreTile(
+                title: 'Быстрые товары',
+                subtitle: '40 кнопок кассы: товары, подписи и порядок',
+                icon: Icons.bolt_outlined,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const QuickProductsEditorScreen(),
+                  ),
+                ),
+              ),
+              if (isAdmin) ...[
+                const SizedBox(height: 12),
+                _MoreTile(
+                  title: 'Отчет',
+                  subtitle: 'Продажи, прибыль и сводка по оплатам',
+                  icon: Icons.bar_chart_outlined,
+                  onTap: () =>
+                      Navigator.of(context).pushNamed(AppRouter.otchety),
+                ),
+              ],
+              const SizedBox(height: 12),
+              _MoreTile(
+                title: 'Очередь печати',
+                subtitle: 'Статусы заданий и количество копий',
+                icon: Icons.print_outlined,
+                onTap: () =>
+                    Navigator.of(context).pushNamed(AppRouter.printQueue),
+              ),
+              const SizedBox(height: 12),
+              _MoreTile(
+                title: 'Настройки',
+                subtitle: 'Изменение адреса backend без пересборки',
+                icon: Icons.settings_outlined,
+                onTap: () =>
+                    Navigator.of(context).pushNamed(AppRouter.settings),
+              ),
+              const SizedBox(height: 12),
+              _MoreTile(
+                title: 'Диагностика MySQL',
+                subtitle:
+                    'Проверки сети, TLS, входа и чтения таблиц (только чтение)',
+                icon: Icons.monitor_heart_outlined,
+                onTap: () =>
+                    Navigator.of(context).pushNamed(AppRouter.mysqlDiagnostics),
+              ),
+            ],
           ),
-          const SizedBox(height: 12),
-          _MoreTile(
-            title: 'Синхронизация кассы',
-            subtitle: 'Очередь офлайн-чеков и повторная отправка',
-            icon: Icons.receipt_long_outlined,
-            onTap: () => Navigator.of(context).pushNamed(AppRouter.kassaSync),
-          ),
-          const SizedBox(height: 12),
-          _MoreTile(
-            title: 'Отчет',
-            subtitle: 'Продажи, прибыль и сводка по оплатам',
-            icon: Icons.bar_chart_outlined,
-            onTap: () => Navigator.of(context).pushNamed(AppRouter.otchety),
-          ),
-          const SizedBox(height: 12),
-          _MoreTile(
-            title: 'Очередь печати',
-            subtitle: 'Статусы заданий и количество копий',
-            icon: Icons.print_outlined,
-            onTap: () => Navigator.of(context).pushNamed(AppRouter.printQueue),
-          ),
-          const SizedBox(height: 12),
-          _MoreTile(
-            title: 'Настройки',
-            subtitle: 'Изменение адреса backend без пересборки',
-            icon: Icons.settings_outlined,
-            onTap: () => Navigator.of(context).pushNamed(AppRouter.settings),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
