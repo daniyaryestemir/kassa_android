@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../../core/utils/formatters.dart';
 import '../../../widgets/empty_view.dart';
@@ -6,6 +9,7 @@ import '../../../widgets/error_view.dart';
 import '../../../widgets/loading_view.dart';
 import '../data/product_model.dart';
 import '../data/products_repository.dart';
+import 'barcode_scanner_screen.dart';
 import 'product_detail_screen.dart';
 
 class NomenklaturaScreen extends StatefulWidget {
@@ -18,6 +22,8 @@ class NomenklaturaScreen extends StatefulWidget {
 class _NomenklaturaScreenState extends State<NomenklaturaScreen> {
   final _repository = ProductsRepository();
   final _controller = TextEditingController();
+  Timer? _searchDebounce;
+  int _searchRequest = 0;
 
   List<ProductModel> _products = const [];
   bool _isLoading = true;
@@ -33,22 +39,26 @@ class _NomenklaturaScreenState extends State<NomenklaturaScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _controller.dispose();
     super.dispose();
   }
 
-  Future<void> _loadProducts() async {
+  Future<void> _loadProducts({bool showLoading = true}) async {
     final query = _controller.text.trim();
+    final request = ++_searchRequest;
 
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-      _infoMessage = null;
-    });
+    if (showLoading) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+        _infoMessage = null;
+      });
+    }
 
     final localProducts = await _repository.getLocalProducts(query: query);
 
-    if (!mounted) {
+    if (!mounted || request != _searchRequest) {
       return;
     }
 
@@ -56,6 +66,14 @@ class _NomenklaturaScreenState extends State<NomenklaturaScreen> {
       _products = localProducts;
       _isLoading = false;
     });
+  }
+
+  void _onSearchChanged(String _) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(
+      const Duration(milliseconds: 250),
+      () => _loadProducts(showLoading: false),
+    );
   }
 
   Future<void> _syncProducts({bool showBlockingError = false}) async {
@@ -109,11 +127,71 @@ class _NomenklaturaScreenState extends State<NomenklaturaScreen> {
   }
 
   void _search() {
-    _loadProducts();
+    _searchDebounce?.cancel();
+    _loadProducts(showLoading: false);
   }
 
   Future<void> _reload() async {
     await _syncProducts(showBlockingError: _products.isEmpty);
+  }
+
+  Future<void> _openProduct(ProductModel product) async {
+    final updated = await Navigator.of(context).push<ProductModel>(
+      MaterialPageRoute(builder: (_) => ProductDetailScreen(product: product)),
+    );
+    if (updated != null && mounted) {
+      await _loadProducts(showLoading: false);
+    }
+  }
+
+  Future<bool> _ensureCameraAccess() async {
+    final permission = await Permission.camera.request();
+    if (permission.isGranted) {
+      return true;
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Разрешите доступ к камере в настройках телефона.'),
+        ),
+      );
+    }
+    return false;
+  }
+
+  Future<void> _scanProduct() async {
+    if (!await _ensureCameraAccess() || !mounted) return;
+    final barcode = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const BarcodeScannerScreen()),
+    );
+    if (!mounted || barcode == null || barcode.isEmpty) return;
+
+    final products = await _repository.getLocalProducts();
+    if (!mounted) return;
+
+    final normalized = _normalizeBarcode(barcode);
+    ProductModel? product;
+    for (final item in products) {
+      final matches = _normalizeBarcode(item.primaryBarcode) == normalized ||
+          item.barcodes.any(
+            (code) => _normalizeBarcode(code) == normalized,
+          );
+      if (matches) {
+        product = item;
+        break;
+      }
+    }
+
+    if (product == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Товар со штрихкодом $barcode не найден.'),
+        ),
+      );
+      return;
+    }
+
+    await _openProduct(product);
   }
 
   @override
@@ -140,6 +218,11 @@ class _NomenklaturaScreenState extends State<NomenklaturaScreen> {
             ),
         ],
       ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: _scanProduct,
+        tooltip: 'Сканировать товар',
+        child: const Icon(Icons.barcode_reader),
+      ),
       body: Column(
         children: [
           Padding(
@@ -149,6 +232,7 @@ class _NomenklaturaScreenState extends State<NomenklaturaScreen> {
                 Expanded(
                   child: TextField(
                     controller: _controller,
+                    onChanged: _onSearchChanged,
                     onSubmitted: (_) => _search(),
                     decoration: const InputDecoration(
                       hintText: 'Поиск по названию, категории или штрихкоду',
@@ -205,23 +289,12 @@ class _NomenklaturaScreenState extends State<NomenklaturaScreen> {
                 return RefreshIndicator(
                   onRefresh: _reload,
                   child: ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 88),
                     children: [
                       for (final product in _products)
                         _ProductTile(
                           item: product,
-                          onTap: () async {
-                            final updated =
-                                await Navigator.of(context).push<ProductModel>(
-                              MaterialPageRoute(
-                                builder: (_) =>
-                                    ProductDetailScreen(product: product),
-                              ),
-                            );
-                            if (updated != null && mounted) {
-                              await _loadProducts();
-                            }
-                          },
+                          onTap: () => _openProduct(product),
                         ),
                     ],
                   ),
@@ -244,6 +317,10 @@ class _ProductTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final stock = item.stock;
+    final profit = item.retailPrice - item.costPrice;
+    final profitColor =
+        profit < 0 ? const Color(0xFFB91C1C) : const Color(0xFF15803D);
+    final margin = item.retailPrice > 0 ? profit / item.retailPrice * 100 : 0.0;
     return Card(
       margin: const EdgeInsets.only(bottom: 6),
       child: InkWell(
@@ -293,7 +370,30 @@ class _ProductTile extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const Icon(Icons.chevron_right, color: Colors.black38),
+                  const SizedBox(width: 8),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'Прибыль ${formatTenge(profit)}',
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: profitColor,
+                        ),
+                      ),
+                      Text(
+                        'Маржа ${_marginText(margin)}%',
+                        maxLines: 1,
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: Colors.black54,
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ],
@@ -302,4 +402,21 @@ class _ProductTile extends StatelessWidget {
       ),
     );
   }
+}
+
+String _marginText(double value) {
+  if (!value.isFinite) return '0';
+  var text = value.toStringAsFixed(value.abs() >= 10 ? 0 : 1);
+  if (text.endsWith('.0')) text = text.substring(0, text.length - 2);
+  return text.replaceAll('.', ',');
+}
+
+/// Камера может отдать тот же товар как UPC-A и как EAN-13: сравнение идёт по
+/// коду без ведущих нулей.
+String _normalizeBarcode(String value) {
+  var normalized = value.trim();
+  while (normalized.length > 1 && normalized.startsWith('0')) {
+    normalized = normalized.substring(1);
+  }
+  return normalized;
 }

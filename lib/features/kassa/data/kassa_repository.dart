@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/database/sync_state_store.dart';
+import '../../nomenklatura/data/product_link.dart';
 import '../../nomenklatura/data/product_model.dart';
 import 'kassa_api.dart';
 import 'kassa_local_data_source.dart';
@@ -84,6 +85,10 @@ class KassaRepository {
       failedChecksCount: failedChecksCount,
       usedOfflineData: false,
     );
+  }
+
+  Future<Map<String, List<ProductLink>>> getProductLinks() {
+    return _localDataSource.getProductLinks();
   }
 
   Future<CheckoutResult> checkout({

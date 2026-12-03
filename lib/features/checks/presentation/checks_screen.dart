@@ -177,13 +177,10 @@ class _ChecksScreenState extends State<ChecksScreen> {
   }
 
   void _openDetails(CheckHistoryEntry entry) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => _CheckDetailSheet(
-        entry: entry,
-        profitVisible: _profitVisible,
-      ),
+    showCheckDetailSheet(
+      context,
+      entry: entry,
+      profitVisible: _profitVisible,
     );
   }
 
@@ -718,6 +715,22 @@ class _ChecksTable extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Opens the check window used by the history table and the dashboard.
+void showCheckDetailSheet(
+  BuildContext context, {
+  required CheckHistoryEntry entry,
+  bool profitVisible = false,
+}) {
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (_) => _CheckDetailSheet(
+      entry: entry,
+      profitVisible: profitVisible,
+    ),
+  );
 }
 
 class _CheckDetailSheet extends StatelessWidget {

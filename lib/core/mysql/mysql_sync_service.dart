@@ -14,6 +14,24 @@ import '../sync/sync_progress.dart';
 const _pushBatchSize = 200;
 const _statusBatchSize = 500;
 
+/// Same DDL as database.py in the Windows app. The desktop creates it through
+/// create_server_tables(); Android may sync before that, so it is created here.
+const _komplektyTableDdl = '''
+CREATE TABLE IF NOT EXISTS `tovar_komplekty` (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  uuid VARCHAR(36) UNIQUE,
+  last_modified DATETIME,
+  sync_status VARCHAR(100) DEFAULT 'pending',
+  is_deleted BOOLEAN DEFAULT 0,
+  tovar_uuid VARCHAR(36) NOT NULL,
+  linked_uuid VARCHAR(36) NOT NULL,
+  kolichestvo INT DEFAULT 1,
+  INDEX idx_tovar_komplekty_tovar_uuid (tovar_uuid),
+  FOREIGN KEY (tovar_uuid) REFERENCES tovary(uuid) ON DELETE CASCADE,
+  FOREIGN KEY (linked_uuid) REFERENCES tovary(uuid) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+''';
+
 class MySqlSyncResult {
   const MySqlSyncResult({
     required this.tablesSynced,
@@ -61,6 +79,14 @@ class MySqlSyncService {
       report(0, 'Проверка таблиц на сервере');
       checkCancelled();
       final serverTables = await _serverTables(connection);
+      if (!serverTables.contains('tovar_komplekty')) {
+        try {
+          await connection.query(_komplektyTableDdl);
+          serverTables.add('tovar_komplekty');
+        } catch (_) {
+          // Fall through: the missing-table check below reports the problem.
+        }
+      }
       final missing = mysqlTableFields.keys
           .where((table) => !serverTables.contains(table))
           .toList();
@@ -220,8 +246,9 @@ class MySqlSyncService {
 
     // Windows reads the local table once and diffs in memory; asking SQLite
     // about every server row separately is what made Android crawl.
-    final localRows = await db
-        .query(mirror, columns: ['uuid', 'last_modified', 'sync_status']);
+    final localColumns = ['uuid', 'last_modified', 'sync_status'];
+    if (fields.contains('id')) localColumns.add('id');
+    final localRows = await db.query(mirror, columns: localColumns);
     final localByUuid = <String, Map<String, Object?>>{};
     for (final row in localRows) {
       final uuid = row['uuid']?.toString() ?? '';
@@ -243,7 +270,13 @@ class MySqlSyncService {
       // Local pending edits win until the server confirms them; the pushed
       // rows were already stamped as synced above.
       if (local != null && _isPending(local['sync_status'])) continue;
+      // A row inserted from this device carries no auto-increment id yet;
+      // once the server has one, take it even though timestamps are equal.
+      final idBackfill = fields.contains('id') &&
+          _isBlank(local?['id']) &&
+          !_isBlank(row['id']);
       if (local != null &&
+          !idBackfill &&
           !_remoteIsNewer(
             _modifiedKey(row['last_modified']),
             _modifiedKey(local['last_modified']),

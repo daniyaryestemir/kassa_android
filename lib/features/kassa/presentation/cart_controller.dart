@@ -11,6 +11,7 @@ class CartItem {
     required this.retailPrice,
     required this.wholesalePrice,
     this.quantity = 1,
+    this.isBundle = false,
   });
 
   final String uuid;
@@ -20,6 +21,7 @@ class CartItem {
   final double retailPrice;
   final double wholesalePrice;
   final int quantity;
+  final bool isBundle;
 
   double priceForMode(String saleMode) {
     return saleMode == 'wholesale' ? wholesalePrice : retailPrice;
@@ -29,6 +31,7 @@ class CartItem {
     int? quantity,
     double? retailPrice,
     double? wholesalePrice,
+    bool? isBundle,
   }) {
     return CartItem(
       uuid: uuid,
@@ -38,6 +41,7 @@ class CartItem {
       retailPrice: retailPrice ?? this.retailPrice,
       wholesalePrice: wholesalePrice ?? this.wholesalePrice,
       quantity: quantity ?? this.quantity,
+      isBundle: isBundle ?? this.isBundle,
     );
   }
 }
@@ -59,24 +63,34 @@ class CartController extends ChangeNotifier {
     );
   }
 
-  void addProduct(Map<String, dynamic> product) {
+  void addProduct(
+    Map<String, dynamic> product, {
+    bool isBundle = false,
+    int quantity = 1,
+  }) {
     final uuid = product['uuid'].toString();
+    final addQuantity = quantity < 1 ? 1 : quantity;
     final current = _items[uuid];
     if (current != null) {
       // Переставляем в конец: только что добавленный товар всегда виден снизу.
       _items.remove(uuid);
-      _items[uuid] = current.copyWith(quantity: current.quantity + 1);
+      _items[uuid] = current.copyWith(
+        quantity: current.quantity + addQuantity,
+        isBundle: current.isBundle || isBundle,
+      );
       notifyListeners();
       return;
     }
+    final stock = (product['kolichestvo'] ?? 0).toDouble();
     _items[uuid] = CartItem(
       uuid: uuid,
       name: product['nazvanie']?.toString() ?? '',
-      stock: (product['kolichestvo'] ?? 0).toDouble(),
+      stock: stock,
       costPrice: (product['tsena_zakupki'] ?? 0).toDouble(),
       retailPrice: (product['tsena_prodazhi'] ?? 0).toDouble(),
       wholesalePrice: (product['tsena_optom'] ?? 0).toDouble(),
-      quantity: 1,
+      quantity: addQuantity,
+      isBundle: isBundle,
     );
     notifyListeners();
   }

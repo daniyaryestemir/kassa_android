@@ -5,6 +5,8 @@ import '../../../core/utils/formatters.dart';
 import '../../../widgets/empty_view.dart';
 import '../../../widgets/error_view.dart';
 import '../../../widgets/loading_view.dart';
+import '../../checks/presentation/checks_screen.dart';
+import '../../nomenklatura/data/product_link.dart';
 import '../../nomenklatura/data/product_model.dart';
 import '../../nomenklatura/presentation/barcode_scanner_screen.dart';
 import '../../quick_products/presentation/quick_products_sheet.dart';
@@ -28,6 +30,7 @@ class _KassaScreenState extends State<KassaScreen> {
   final _cartScrollController = ScrollController();
 
   List<ProductModel> _products = const [];
+  Map<String, List<ProductLink>> _productLinks = const {};
   String _saleMode = 'retail';
   bool _isLoading = true;
   bool _isRefreshing = false;
@@ -60,9 +63,11 @@ class _KassaScreenState extends State<KassaScreen> {
     });
     try {
       final result = await _repository.load();
+      final links = await _repository.getProductLinks();
       if (!mounted) return;
       setState(() {
         _products = result.products;
+        _productLinks = links;
       });
     } catch (error) {
       if (mounted) {
@@ -89,12 +94,39 @@ class _KassaScreenState extends State<KassaScreen> {
       'tsena_prodazhi': product.retailPrice,
       'tsena_optom': product.wholesalePrice,
     });
+    _addLinkedProducts(product);
     _searchController.clear();
     _searchFocusNode.unfocus();
     // RawAutocomplete keeps its own selected option. Recreating it prevents
     // a stale selection from blocking subsequent additions of the same item.
     setState(() => _searchSession++);
     _scrollCartToBottom();
+  }
+
+  /// Комплект добавляется один раз на каждое добавление основного товара.
+  /// Связанные товары сами комплектов не раскрывают — рекурсии нет.
+  void _addLinkedProducts(ProductModel product) {
+    final links = _productLinks[product.uuid];
+    if (links == null || links.isEmpty) return;
+    final productsByUuid = {for (final item in _products) item.uuid: item};
+    final added = <String>{product.uuid};
+    for (final link in links) {
+      if (!added.add(link.linkedUuid)) continue;
+      final linked = productsByUuid[link.linkedUuid];
+      if (linked == null) continue;
+      _cart.addProduct(
+        {
+          'uuid': linked.uuid,
+          'nazvanie': linked.name,
+          'kolichestvo': linked.stock,
+          'tsena_zakupki': linked.costPrice,
+          'tsena_prodazhi': linked.retailPrice,
+          'tsena_optom': linked.wholesalePrice,
+        },
+        isBundle: true,
+        quantity: link.quantity,
+      );
+    }
   }
 
   void _scrollCartToBottom() {
@@ -337,27 +369,49 @@ class _KassaScreenState extends State<KassaScreen> {
         actions: [
           if (_isRefreshing)
             const Padding(
-              padding: EdgeInsets.only(right: 16),
+              padding: EdgeInsets.symmetric(horizontal: 12),
               child: Center(
-                  child: SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2))),
+                child: SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
             )
           else
-            TextButton.icon(
-              style: TextButton.styleFrom(
-                foregroundColor: isWholesale ? Colors.white : accentColor,
-                backgroundColor:
-                    isWholesale ? const Color(0xFF2563EB) : Colors.white,
-              ),
-              onPressed: () => setState(() =>
-                  _saleMode = _saleMode == 'retail' ? 'wholesale' : 'retail'),
-              icon: Icon(_saleMode == 'retail'
-                  ? Icons.storefront_outlined
-                  : Icons.inventory_2_outlined),
-              label: Text(_saleMode == 'retail' ? 'Розница' : 'Оптом'),
+            IconButton(
+              onPressed: _reload,
+              tooltip: 'Обновить',
+              icon: const Icon(Icons.refresh_rounded),
             ),
+          TextButton.icon(
+            style: TextButton.styleFrom(
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const ChecksScreen()),
+            ),
+            icon: const Icon(Icons.receipt_long_outlined),
+            label: const Text('Чеки'),
+          ),
+          const SizedBox(width: 4),
+          TextButton.icon(
+            style: TextButton.styleFrom(
+              foregroundColor: isWholesale ? Colors.white : accentColor,
+              backgroundColor:
+                  isWholesale ? const Color(0xFF2563EB) : Colors.white,
+            ),
+            onPressed: () => setState(() =>
+                _saleMode = _saleMode == 'retail' ? 'wholesale' : 'retail'),
+            icon: Icon(_saleMode == 'retail'
+                ? Icons.storefront_outlined
+                : Icons.inventory_2_outlined),
+            label: Text(_saleMode == 'retail' ? 'Розница' : 'Оптом'),
+          ),
         ],
       ),
       body: Column(children: [
@@ -410,12 +464,11 @@ class _KassaScreenState extends State<KassaScreen> {
                                 title: Text(product.name),
                                 subtitle: product.primaryBarcode.isEmpty
                                     ? null
-                                    : Text('ШК: ${product.primaryBarcode}'),
+                                    : Text(product.primaryBarcode),
                                 trailing: Text(
-                                    formatTenge(
-                                        _saleMode == 'wholesale'
-                                            ? product.wholesalePrice
-                                            : product.retailPrice),
+                                    formatTenge(_saleMode == 'wholesale'
+                                        ? product.wholesalePrice
+                                        : product.retailPrice),
                                     style: const TextStyle(
                                         fontWeight: FontWeight.w700)),
                                 onTap: () => onSelected(product),
@@ -498,13 +551,12 @@ class _KassaScreenState extends State<KassaScreen> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: FilledButton(
-                        style:
-                            FilledButton.styleFrom(backgroundColor: accentColor),
+                        style: FilledButton.styleFrom(
+                            backgroundColor: accentColor),
                         onPressed: _cart.isEmpty || _isSubmitting
                             ? null
                             : _openPayment,
-                        child:
-                            Text(_isSubmitting ? 'Сохранение...' : 'Оплата'),
+                        child: Text(_isSubmitting ? 'Сохранение...' : 'Оплата'),
                       ),
                     ),
                   ],
@@ -560,13 +612,10 @@ class _KassaScreenState extends State<KassaScreen> {
                 ),
                 onDismissed: (_) => _removeCartItem(item),
                 child: Card(
+                    color: item.isBundle ? const Color(0xFFFFF3CD) : null,
                     child: ListTile(
                   onTap: () => _editCartItem(item),
                   title: Text(item.name),
-                  subtitle: item.quantity > item.stock
-                      ? const Text('Количество больше остатка',
-                          style: TextStyle(color: Color(0xFFB91C1C)))
-                      : null,
                   trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                     Text(formatTenge(lineSum),
                         style: const TextStyle(fontWeight: FontWeight.w700)),

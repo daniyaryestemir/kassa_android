@@ -25,6 +25,14 @@ const mysqlTableFields = <String, List<String>>{
     'last_modified',
     'is_deleted'
   ],
+  'tovar_komplekty': [
+    'uuid',
+    'tovar_uuid',
+    'linked_uuid',
+    'kolichestvo',
+    'last_modified',
+    'is_deleted'
+  ],
   'barcode_print_jobs': [
     'uuid',
     'created_at',
@@ -159,6 +167,7 @@ const mysqlTableFields = <String, List<String>>{
   ],
   'debt_clients': [
     'uuid',
+    'id',
     'name',
     'phone',
     'comment',

@@ -21,7 +21,7 @@ class AppDatabase {
 
     _database = await openDatabase(
       path,
-      version: 8,
+      version: 10,
       onCreate: (db, version) async {
         await _createSchema(db);
       },
@@ -46,6 +46,12 @@ class AppDatabase {
         }
         if (oldVersion < 8) {
           await _repairReceiptItemUuids(db);
+        }
+        if (oldVersion < 9) {
+          await _upgradeDebtClientId(db);
+        }
+        if (oldVersion < 10) {
+          await _createMysqlMirrorTables(db);
         }
       },
     );
@@ -191,6 +197,17 @@ class AppDatabase {
     }
   }
 
+  /// Paying a debt back writes `dolg_oplata.klient_id`, so the mirror needs
+  /// the remote numeric id of debt clients, not just their uuid.
+  Future<void> _upgradeDebtClientId(Database db) async {
+    await _createMysqlMirrorTables(db);
+    final columns = await db.rawQuery('PRAGMA table_info(mysql_debt_clients)');
+    final hasId = columns.any((column) => column['name'] == 'id');
+    if (!hasId) {
+      await db.execute('ALTER TABLE mysql_debt_clients ADD COLUMN id TEXT');
+    }
+  }
+
   /// Receipt items used to be keyed as `<receipt_uuid>-item-<index>`, which is
   /// longer than the remote `uuid` column, so those rows never synced.
   Future<void> _repairReceiptItemUuids(Database db) async {
@@ -205,8 +222,8 @@ class AppDatabase {
           'UPDATE receipt_items SET uuid = ?, sync_status = ? WHERE uuid = ?',
           [const Uuid().v4(), 'pending', oldUuid],
         );
-        await transaction.delete(mirror,
-            where: 'uuid = ?', whereArgs: [oldUuid]);
+        await transaction
+            .delete(mirror, where: 'uuid = ?', whereArgs: [oldUuid]);
       });
     }
   }

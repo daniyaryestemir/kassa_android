@@ -5,13 +5,21 @@ class DashboardStatsModel {
     required this.todayChecksCount,
     required this.todayAverageCheck,
     required this.todayItemsQuantity,
+    required this.yesterdaySalesTotal,
+    required this.yesterdayProfitTotal,
     required this.monthSalesTotal,
     required this.monthProfitTotal,
     required this.monthChecksCount,
+    required this.prevMonthSalesTotal,
+    required this.prevMonthProfitTotal,
     required this.todayCashTotal,
     required this.todayCardTotal,
     required this.todayDebtTotal,
     required this.todayBonusTotal,
+    required this.yesterdayCashTotal,
+    required this.yesterdayCardTotal,
+    required this.prevMonthCashTotal,
+    required this.prevMonthCardTotal,
     required this.stockCostTotal,
     required this.productsCount,
     required this.lowStockCount,
@@ -22,16 +30,31 @@ class DashboardStatsModel {
   final int todayChecksCount;
   final double todayAverageCheck;
   final double todayItemsQuantity;
+  final double yesterdaySalesTotal;
+  final double yesterdayProfitTotal;
   final double monthSalesTotal;
   final double monthProfitTotal;
   final int monthChecksCount;
+  final double prevMonthSalesTotal;
+  final double prevMonthProfitTotal;
   final double todayCashTotal;
   final double todayCardTotal;
   final double todayDebtTotal;
   final double todayBonusTotal;
+  final double yesterdayCashTotal;
+  final double yesterdayCardTotal;
+  final double prevMonthCashTotal;
+  final double prevMonthCardTotal;
   final double stockCostTotal;
   final int productsCount;
   final int lowStockCount;
+
+  double get todayMarginPercent =>
+      todaySalesTotal <= 0 ? 0 : (todayProfitTotal / todaySalesTotal) * 100;
+
+  double get yesterdayMarginPercent => yesterdaySalesTotal <= 0
+      ? 0
+      : (yesterdayProfitTotal / yesterdaySalesTotal) * 100;
 
   double get monthMarginPercent =>
       monthSalesTotal <= 0 ? 0 : (monthProfitTotal / monthSalesTotal) * 100;

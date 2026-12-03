@@ -2,6 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../../widgets/error_view.dart';
 import '../../../widgets/loading_view.dart';
+import '../../checks/data/check_history_local_data_source.dart';
+import '../../checks/presentation/checks_screen.dart';
+import '../../nomenklatura/data/product_model.dart';
+import '../../nomenklatura/data/products_repository.dart';
+import '../../nomenklatura/presentation/product_detail_screen.dart';
+import '../../sync/presentation/sync_screen.dart';
 import '../data/dashboard_models.dart';
 import '../data/dashboard_repository.dart';
 import 'widgets/dashboard_charts.dart';
@@ -15,21 +21,6 @@ const _debtColor = Color(0xFFF59E0B);
 const _bonusColor = Color(0xFF8B5CF6);
 const _cashColor = dashboardSalesColor;
 const _cardColor = dashboardProfitColor;
-
-const _months = [
-  'января',
-  'февраля',
-  'марта',
-  'апреля',
-  'мая',
-  'июня',
-  'июля',
-  'августа',
-  'сентября',
-  'октября',
-  'ноября',
-  'декабря',
-];
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -87,6 +78,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  Future<void> _openSync() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const SyncScreen()),
+    );
+    if (!mounted) return;
+    _loadDashboard(showLoading: false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = _data;
@@ -105,6 +104,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ),
         actions: [
+          _UpdatedChip(
+            lastSyncedAt: _lastSyncedAt,
+            onTap: _openSync,
+          ),
+          const SizedBox(width: 4),
           if (_isRefreshing)
             const Padding(
               padding: EdgeInsets.only(right: 16),
@@ -146,7 +150,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           constraints: const BoxConstraints(maxWidth: 1040),
                           child: _DashboardContent(
                             data: data,
-                            lastSyncedAt: _lastSyncedAt,
+                            onProductsChanged: () =>
+                                _loadDashboard(showLoading: false),
                           ),
                         ),
                       ),
@@ -158,10 +163,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
 }
 
 class _DashboardContent extends StatelessWidget {
-  const _DashboardContent({required this.data, required this.lastSyncedAt});
+  const _DashboardContent({required this.data, required this.onProductsChanged});
 
   final DashboardDataModel data;
-  final DateTime? lastSyncedAt;
+  final VoidCallback onProductsChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -170,7 +175,6 @@ class _DashboardContent extends StatelessWidget {
       children: [
         _HeroCard(
           stats: data.stats,
-          lastSyncedAt: lastSyncedAt,
         ),
         const SizedBox(height: 14),
         _MonthlyMetrics(stats: data.stats),
@@ -179,13 +183,17 @@ class _DashboardContent extends StatelessWidget {
         const SizedBox(height: 14),
         _ResponsiveRow(
           left: _PaymentsCard(stats: data.stats),
-          right: _TopProductsCard(products: data.topProducts),
+          right: _TopProductsCard(
+            products: data.topProducts,
+            onProductsChanged: onProductsChanged,
+          ),
         ),
         const SizedBox(height: 14),
         _ResponsiveRow(
           left: _LowStockCard(
             stats: data.stats,
             products: data.lowStockProducts,
+            onProductsChanged: onProductsChanged,
           ),
           right: _RecentChecksCard(checks: data.recentChecks),
         ),
@@ -197,15 +205,12 @@ class _DashboardContent extends StatelessWidget {
 class _HeroCard extends StatelessWidget {
   const _HeroCard({
     required this.stats,
-    required this.lastSyncedAt,
   });
 
   final DashboardStatsModel stats;
-  final DateTime? lastSyncedAt;
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
     return Container(
       decoration: BoxDecoration(
         gradient: const LinearGradient(
@@ -237,95 +242,78 @@ class _HeroCard extends StatelessWidget {
               child: _Glow(size: 160, opacity: 0.05),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(
-                        Icons.today_rounded,
-                        size: 15,
-                        color: Color(0xB3FFFFFF),
-                      ),
-                      const SizedBox(width: 6),
                       Expanded(
-                        child: Text(
-                          'Сегодня, ${_formatDayMonth(now)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Color(0xCCFFFFFF),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                          ),
+                        flex: 5,
+                        child: _HeroMainStat(
+                          label: 'Продажи сегодня',
+                          value: _formatAmount(stats.todaySalesTotal),
                         ),
                       ),
-                      _UpdatedChip(lastSyncedAt: lastSyncedAt),
+                      const _HeroDivider(height: 46),
+                      Expanded(
+                        flex: 5,
+                        child: _HeroMainStat(
+                          label: 'Прибыль',
+                          value: _formatSignedAmount(stats.todayProfitTotal),
+                        ),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 20),
-                  const Text(
-                    'Продажи сегодня',
-                    style: TextStyle(
-                      color: Color(0xCCFFFFFF),
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text.rich(
-                      TextSpan(
-                        children: [
-                          TextSpan(
-                            text: _formatAmount(stats.todaySalesTotal),
-                            style: const TextStyle(
-                              fontSize: 34,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                              letterSpacing: -0.6,
-                              height: 1.1,
-                            ),
-                          ),
-                          const TextSpan(
-                            text: ' ₸',
-                            style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xCCFFFFFF),
-                            ),
-                          ),
-                        ],
-                      ),
-                      maxLines: 1,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Container(height: 1, color: const Color(0x2EFFFFFF)),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                   Row(
                     children: [
-                      Expanded(
-                        child: _HeroStat(
-                          label: 'Прибыль',
-                          value: _formatMoney(stats.todayProfitTotal),
-                        ),
-                      ),
-                      const _HeroDivider(),
                       Expanded(
                         child: _HeroStat(
                           label: 'Чеков',
                           value: '${stats.todayChecksCount}',
                         ),
                       ),
-                      const _HeroDivider(),
+                      const SizedBox(width: 12),
                       Expanded(
                         child: _HeroStat(
                           label: 'Средний чек',
                           value: _formatMoney(stats.todayAverageCheck),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _HeroStat(
+                          label: 'Маржа',
+                          value: _formatPercent(stats.todayMarginPercent),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Container(height: 1, color: const Color(0x2EFFFFFF)),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _HeroStat(
+                          label: 'Вчера',
+                          value: _formatMoney(stats.yesterdaySalesTotal),
+                        ),
+                      ),
+                      const _HeroDivider(),
+                      Expanded(
+                        child: _HeroStat(
+                          label: 'Прибыль',
+                          value: _formatMoney(stats.yesterdayProfitTotal),
+                        ),
+                      ),
+                      const _HeroDivider(),
+                      Expanded(
+                        child: _HeroStat(
+                          label: 'Маржа',
+                          value: _formatPercent(stats.yesterdayMarginPercent),
                         ),
                       ),
                     ],
@@ -360,9 +348,10 @@ class _Glow extends StatelessWidget {
 }
 
 class _UpdatedChip extends StatelessWidget {
-  const _UpdatedChip({required this.lastSyncedAt});
+  const _UpdatedChip({required this.lastSyncedAt, required this.onTap});
 
   final DateTime? lastSyncedAt;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -371,30 +360,34 @@ class _UpdatedChip extends StatelessWidget {
       message: syncedAt == null
           ? 'Синхронизация ещё не выполнялась'
           : 'Последняя синхронизация: ${_formatFullDateTime(syncedAt)}',
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-        decoration: BoxDecoration(
-          color: const Color(0x1FFFFFFF),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              Icons.sync_rounded,
-              size: 12,
-              color: Color(0xCCFFFFFF),
-            ),
-            const SizedBox(width: 4),
-            Text(
-              _formatSyncTime(syncedAt),
-              style: const TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w600,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          decoration: BoxDecoration(
+            color: const Color(0x1FFFFFFF),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.sync_rounded,
+                size: 12,
                 color: Color(0xCCFFFFFF),
               ),
-            ),
-          ],
+              const SizedBox(width: 4),
+              Text(
+                _formatSyncTime(syncedAt),
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xCCFFFFFF),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -402,15 +395,21 @@ class _UpdatedChip extends StatelessWidget {
 }
 
 class _HeroStat extends StatelessWidget {
-  const _HeroStat({required this.label, required this.value});
+  const _HeroStat({
+    required this.label,
+    required this.value,
+    this.alignEnd = false,
+  });
 
   final String label;
   final String value;
+  final bool alignEnd;
 
   @override
   Widget build(BuildContext context) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment:
+          alignEnd ? CrossAxisAlignment.end : CrossAxisAlignment.start,
       children: [
         Text(
           label,
@@ -423,7 +422,7 @@ class _HeroStat extends StatelessWidget {
         const SizedBox(height: 4),
         FittedBox(
           fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
+          alignment: alignEnd ? Alignment.centerRight : Alignment.centerLeft,
           child: Text(
             value,
             maxLines: 1,
@@ -439,14 +438,72 @@ class _HeroStat extends StatelessWidget {
   }
 }
 
+class _HeroMainStat extends StatelessWidget {
+  const _HeroMainStat({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Color(0xCCFFFFFF),
+            fontSize: 12.5,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        const SizedBox(height: 4),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: value,
+                  style: const TextStyle(
+                    fontSize: 34,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                    letterSpacing: -0.6,
+                    height: 1.1,
+                  ),
+                ),
+                const TextSpan(
+                  text: ' ₸',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xCCFFFFFF),
+                  ),
+                ),
+              ],
+            ),
+            maxLines: 1,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _HeroDivider extends StatelessWidget {
-  const _HeroDivider();
+  const _HeroDivider({this.height = 30});
+
+  final double height;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       width: 1,
-      height: 30,
+      height: height,
       margin: const EdgeInsets.symmetric(horizontal: 10),
       color: const Color(0x2EFFFFFF),
     );
@@ -477,16 +534,18 @@ class _MonthlyMetrics extends StatelessWidget {
           _MetricCard(
             icon: Icons.calendar_month_rounded,
             color: dashboardSalesColor,
-            title: 'Продажи за месяц',
+            title: 'За месяц',
             value: _formatMoney(stats.monthSalesTotal),
             subtitle: checksLabel,
+            badge: 'пр. месяц ${_formatMoney(stats.prevMonthSalesTotal)}',
           ),
           _MetricCard(
             icon: Icons.trending_up_rounded,
             color: dashboardProfitColor,
             title: 'Прибыль за месяц',
-            value: _formatMoney(stats.monthProfitTotal),
+            value: _formatSignedMoney(stats.monthProfitTotal),
             subtitle: marginLabel,
+            badge: 'пр. месяц ${_formatMoney(stats.prevMonthProfitTotal)}',
           ),
           _MetricCard(
             icon: Icons.inventory_2_rounded,
@@ -526,6 +585,7 @@ class _MetricCard extends StatelessWidget {
     required this.title,
     required this.value,
     required this.subtitle,
+    this.badge,
   });
 
   final IconData icon;
@@ -533,6 +593,7 @@ class _MetricCard extends StatelessWidget {
   final String title;
   final String value;
   final String subtitle;
+  final String? badge;
 
   @override
   Widget build(BuildContext context) {
@@ -554,14 +615,48 @@ class _MetricCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 30,
-            height: 30,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(9),
-            ),
-            child: Icon(icon, size: 17, color: color),
+          Row(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(icon, size: 17, color: color),
+              ),
+              if (badge != null) ...[
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          badge!,
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                            color: color,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
           const Spacer(),
           Text(
@@ -938,8 +1033,20 @@ class _PaymentsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final slices = [
-      _PaymentSlice('Наличные', stats.todayCashTotal, _cashColor),
-      _PaymentSlice('Карта', stats.todayCardTotal, _cardColor),
+      _PaymentSlice(
+        'Наличные',
+        stats.todayCashTotal,
+        _cashColor,
+        yesterday: stats.yesterdayCashTotal,
+        prevMonth: stats.prevMonthCashTotal,
+      ),
+      _PaymentSlice(
+        'Карта',
+        stats.todayCardTotal,
+        _cardColor,
+        yesterday: stats.yesterdayCardTotal,
+        prevMonth: stats.prevMonthCardTotal,
+      ),
       _PaymentSlice('В долг', stats.todayDebtTotal, _debtColor),
       _PaymentSlice('Бонусы', stats.todayBonusTotal, _bonusColor),
     ];
@@ -947,6 +1054,11 @@ class _PaymentsCard extends StatelessWidget {
       0,
       (sum, slice) => sum + (slice.value > 0 ? slice.value : 0),
     );
+    final historyTotal = stats.yesterdayCashTotal +
+        stats.yesterdayCardTotal +
+        stats.prevMonthCashTotal +
+        stats.prevMonthCardTotal;
+    final hasAny = total > 0 || historyTotal != 0;
     final subtitle = stats.todayItemsQuantity > 0
         ? 'Продано ${_formatQuantity(stats.todayItemsQuantity)} ед.'
         : 'За сегодня';
@@ -962,7 +1074,7 @@ class _PaymentsCard extends StatelessWidget {
             iconColor: _cardColor,
           ),
           const SizedBox(height: 16),
-          if (total <= 0)
+          if (!hasAny)
             _EmptyBlock(
               icon: Icons.payments_outlined,
               message: 'Сегодня ещё нет оплат',
@@ -982,11 +1094,12 @@ class _PaymentsCard extends StatelessWidget {
                   ],
                   centerLabel: 'Всего',
                   centerValue: _formatMoney(total),
+                  size: 118,
                 );
                 final legend = Column(
                   children: [
                     for (var index = 0; index < slices.length; index++) ...[
-                      if (index > 0) const SizedBox(height: 9),
+                      if (index > 0) const SizedBox(height: 7),
                       _PaymentLegendRow(slice: slices[index], total: total),
                     ],
                   ],
@@ -995,7 +1108,7 @@ class _PaymentsCard extends StatelessWidget {
                   return Row(
                     children: [
                       donut,
-                      const SizedBox(width: 18),
+                      const SizedBox(width: 14),
                       Expanded(child: legend),
                     ],
                   );
@@ -1003,7 +1116,7 @@ class _PaymentsCard extends StatelessWidget {
                 return Column(
                   children: [
                     Center(child: donut),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
                     legend,
                   ],
                 );
@@ -1016,11 +1129,19 @@ class _PaymentsCard extends StatelessWidget {
 }
 
 class _PaymentSlice {
-  const _PaymentSlice(this.label, this.value, this.color);
+  const _PaymentSlice(
+    this.label,
+    this.value,
+    this.color, {
+    this.yesterday,
+    this.prevMonth,
+  });
 
   final String label;
   final double value;
   final Color color;
+  final double? yesterday;
+  final double? prevMonth;
 }
 
 class _PaymentLegendRow extends StatelessWidget {
@@ -1034,7 +1155,7 @@ class _PaymentLegendRow extends StatelessWidget {
     final percent = total <= 0 || slice.value <= 0
         ? 0
         : (slice.value / total * 100).round();
-    return Row(
+    final row = Row(
       children: [
         Container(
           width: 8,
@@ -1063,8 +1184,8 @@ class _PaymentLegendRow extends StatelessWidget {
             child: Text(
               _formatMoney(slice.value),
               style: const TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
                 color: _darkText,
               ),
             ),
@@ -1077,10 +1198,78 @@ class _PaymentLegendRow extends StatelessWidget {
             '$percent%',
             textAlign: TextAlign.right,
             style: const TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w500,
-              color: _mutedText,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              color: _secondaryText,
             ),
+          ),
+        ),
+      ],
+    );
+    final yesterday = slice.yesterday;
+    final prevMonth = slice.prevMonth;
+    if (yesterday == null && prevMonth == null) {
+      return row;
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        row,
+        const SizedBox(height: 2),
+        Padding(
+          padding: const EdgeInsets.only(left: 15),
+          child: Text.rich(
+            TextSpan(
+              children: [
+                if (yesterday != null) ...[
+                  const TextSpan(
+                    text: 'вчера ',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w500,
+                      color: _mutedText,
+                    ),
+                  ),
+                  TextSpan(
+                    text: _formatMoney(yesterday),
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF44564B),
+                    ),
+                  ),
+                ],
+                if (prevMonth != null) ...[
+                  if (yesterday != null)
+                    const TextSpan(
+                      text: '  ·  ',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w500,
+                        color: _mutedText,
+                      ),
+                    ),
+                  const TextSpan(
+                    text: 'пр. месяц ',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w500,
+                      color: _mutedText,
+                    ),
+                  ),
+                  TextSpan(
+                    text: _formatMoney(prevMonth),
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF44564B),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
         ),
       ],
@@ -1090,10 +1279,33 @@ class _PaymentLegendRow extends StatelessWidget {
 
 enum _TopMetric { quantity, revenue, profit }
 
+Future<void> _openProduct(
+  BuildContext context,
+  String name,
+  VoidCallback onProductsChanged,
+) async {
+  final product = await ProductsRepository().findByName(name);
+  if (!context.mounted) return;
+  if (product == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Товар не найден')),
+    );
+    return;
+  }
+  final updated = await Navigator.of(context).push<ProductModel>(
+    MaterialPageRoute(builder: (_) => ProductDetailScreen(product: product)),
+  );
+  if (updated != null) onProductsChanged();
+}
+
 class _TopProductsCard extends StatefulWidget {
-  const _TopProductsCard({required this.products});
+  const _TopProductsCard({
+    required this.products,
+    required this.onProductsChanged,
+  });
 
   final List<DashboardTopProductModel> products;
+  final VoidCallback onProductsChanged;
 
   @override
   State<_TopProductsCard> createState() => _TopProductsCardState();
@@ -1163,14 +1375,24 @@ class _TopProductsCardState extends State<_TopProductsCard> {
               final value = _valueFor(product);
               return Padding(
                 padding: EdgeInsets.only(top: index == 0 ? 0 : 12),
-                child: _TopProductRow(
-                  rank: index + 1,
-                  name: product.name,
-                  displayValue: _displayValue(value),
-                  ratio: maxValue <= 0 || value <= 0
-                      ? 0
-                      : (value / maxValue).clamp(0.0, 1.0),
-                  negative: value < 0,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    onTap: () => _openProduct(
+                      context,
+                      product.name,
+                      widget.onProductsChanged,
+                    ),
+                    child: _TopProductRow(
+                      rank: index + 1,
+                      name: product.name,
+                      displayValue: _displayValue(value),
+                      ratio: maxValue <= 0 || value <= 0
+                          ? 0
+                          : (value / maxValue).clamp(0.0, 1.0),
+                      negative: value < 0,
+                    ),
+                  ),
                 ),
               );
             }),
@@ -1272,10 +1494,15 @@ class _TopProductRow extends StatelessWidget {
 }
 
 class _LowStockCard extends StatelessWidget {
-  const _LowStockCard({required this.stats, required this.products});
+  const _LowStockCard({
+    required this.stats,
+    required this.products,
+    required this.onProductsChanged,
+  });
 
   final DashboardStatsModel stats;
   final List<DashboardLowStockProductModel> products;
+  final VoidCallback onProductsChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -1315,9 +1542,19 @@ class _LowStockCard extends StatelessWidget {
             )
           else ...[
             for (var index = 0; index < products.length; index++)
-              _LowStockRow(
-                product: products[index],
-                showDivider: index < products.length - 1,
+              Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: () => _openProduct(
+                    context,
+                    products[index].name,
+                    onProductsChanged,
+                  ),
+                  child: _LowStockRow(
+                    product: products[index],
+                    showDivider: index < products.length - 1,
+                  ),
+                ),
               ),
             if (stats.lowStockCount > products.length)
               Padding(
@@ -1412,17 +1649,50 @@ class _RecentChecksCard extends StatelessWidget {
 
   final List<DashboardRecentCheckModel> checks;
 
+  Future<void> _openCheck(
+    BuildContext context,
+    DashboardRecentCheckModel check,
+  ) async {
+    final entry = await CheckHistoryLocalDataSource().loadCheckByUuid(
+      uuid: check.uuid,
+      date: check.createdAt,
+    );
+    if (!context.mounted) return;
+    if (entry == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Чек не найден')),
+      );
+      return;
+    }
+    showCheckDetailSheet(context, entry: entry);
+  }
+
+  void _openHistory(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const ChecksScreen()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return _SectionCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const _CardHeading(
-            title: 'Последние чеки',
-            subtitle: 'За последние 30 дней',
-            icon: Icons.receipt_long_rounded,
-            iconColor: _cardColor,
+          InkWell(
+            onTap: () => _openHistory(context),
+            borderRadius: BorderRadius.circular(12),
+            child: const _CardHeading(
+              title: 'Последние чеки',
+              subtitle: 'За последние 30 дней',
+              icon: Icons.receipt_long_rounded,
+              iconColor: _cardColor,
+              trailing: Icon(
+                Icons.chevron_right_rounded,
+                size: 20,
+                color: _mutedText,
+              ),
+            ),
           ),
           const SizedBox(height: 8),
           if (checks.isEmpty)
@@ -1433,9 +1703,15 @@ class _RecentChecksCard extends StatelessWidget {
             )
           else
             for (var index = 0; index < checks.length; index++)
-              _RecentCheckRow(
-                check: checks[index],
-                showDivider: index < checks.length - 1,
+              Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: () => _openCheck(context, checks[index]),
+                  child: _RecentCheckRow(
+                    check: checks[index],
+                    showDivider: index < checks.length - 1,
+                  ),
+                ),
               ),
         ],
       ),
@@ -1592,6 +1868,11 @@ String _formatAmount(num value) {
 
 String _formatMoney(num value) => '${_formatAmount(value)} ₸';
 
+String _formatSignedAmount(num value) =>
+    value > 0 ? '+${_formatAmount(value)}' : _formatAmount(value);
+
+String _formatSignedMoney(num value) => '${_formatSignedAmount(value)} ₸';
+
 String _formatQuantity(num value) {
   if ((value - value.round()).abs() < 0.005) {
     return value.round().toString();
@@ -1629,9 +1910,6 @@ String _formatFullDateTime(DateTime value) =>
     '${value.day.toString().padLeft(2, '0')}.'
     '${value.month.toString().padLeft(2, '0')}.'
     '${value.year}, ${_formatTime(value)}';
-
-String _formatDayMonth(DateTime value) =>
-    '${value.day} ${_months[value.month - 1]}';
 
 String _formatCheckDate(DateTime value) {
   final now = DateTime.now();

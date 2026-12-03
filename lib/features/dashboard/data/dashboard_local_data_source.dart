@@ -20,9 +20,14 @@ class DashboardLocalDataSource {
     final now = DateTime.now();
     final today = DateTime.utc(now.year, now.month, now.day);
     final monthStart = DateTime.utc(now.year, now.month, 1);
+    final yesterday = today.subtract(const Duration(days: 1));
+    final prevMonthStart = DateTime.utc(now.year, now.month - 1, 1);
+    final prevMonthEnd = monthStart.subtract(const Duration(days: 1));
     final chartStart = today.subtract(const Duration(days: _chartDays - 1));
-    final queryStart =
-        chartStart.isBefore(monthStart) ? chartStart : monthStart;
+    var queryStart = chartStart.isBefore(monthStart) ? chartStart : monthStart;
+    if (prevMonthStart.isBefore(queryStart)) {
+      queryStart = prevMonthStart;
+    }
     final from = _dateOnly(queryStart);
     final to = _dateOnly(today);
 
@@ -180,9 +185,17 @@ class DashboardLocalDataSource {
     var todayCard = 0.0;
     var todayDebt = 0.0;
     var todayBonus = 0.0;
+    var yesterdaySales = 0.0;
+    var yesterdayProfit = 0.0;
+    var yesterdayCash = 0.0;
+    var yesterdayCard = 0.0;
     var monthSales = 0.0;
     var monthProfit = 0.0;
     var monthChecks = 0;
+    var prevMonthSales = 0.0;
+    var prevMonthProfit = 0.0;
+    var prevMonthCash = 0.0;
+    var prevMonthCard = 0.0;
 
     for (final check in checks) {
       var itemsQuantity = 0.0;
@@ -229,10 +242,25 @@ class DashboardLocalDataSource {
         todayBonus += check.bonus;
       }
 
+      if (check.day == yesterday) {
+        yesterdaySales += check.total;
+        yesterdayProfit += profit;
+        yesterdayCash += check.cash;
+        yesterdayCard += check.card;
+      }
+
       if (!check.day.isBefore(monthStart)) {
         monthSales += check.total;
         monthProfit += profit;
         monthChecks++;
+      }
+
+      if (!check.day.isBefore(prevMonthStart) &&
+          !check.day.isAfter(prevMonthEnd)) {
+        prevMonthSales += check.total;
+        prevMonthProfit += profit;
+        prevMonthCash += check.cash;
+        prevMonthCard += check.card;
       }
 
       final dayIndex = check.day.difference(chartStart).inDays;
@@ -304,13 +332,21 @@ class DashboardLocalDataSource {
         todayChecksCount: todayChecks,
         todayAverageCheck: todayChecks == 0 ? 0 : todaySales / todayChecks,
         todayItemsQuantity: todayItems,
+        yesterdaySalesTotal: yesterdaySales,
+        yesterdayProfitTotal: yesterdayProfit,
         monthSalesTotal: monthSales,
         monthProfitTotal: monthProfit,
         monthChecksCount: monthChecks,
+        prevMonthSalesTotal: prevMonthSales,
+        prevMonthProfitTotal: prevMonthProfit,
         todayCashTotal: todayCash,
         todayCardTotal: todayCard,
         todayDebtTotal: todayDebt,
         todayBonusTotal: todayBonus,
+        yesterdayCashTotal: yesterdayCash,
+        yesterdayCardTotal: yesterdayCard,
+        prevMonthCashTotal: prevMonthCash,
+        prevMonthCardTotal: prevMonthCard,
         stockCostTotal: _asDouble(stockRow['stock_cost']),
         productsCount: _asInt(stockRow['products_count']),
         lowStockCount: _asInt(stockRow['low_stock_count']),

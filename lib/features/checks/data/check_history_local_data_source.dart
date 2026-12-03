@@ -12,6 +12,19 @@ class CheckHistoryLocalDataSource {
 
   final AppDatabase _database;
 
+  Future<CheckHistoryEntry?> loadCheckByUuid({
+    required String uuid,
+    required DateTime date,
+  }) async {
+    final id = uuid.trim();
+    if (id.isEmpty) return null;
+    final entries = await loadChecks(dateFrom: date, dateTo: date);
+    for (final entry in entries) {
+      if (entry.uuid == id) return entry;
+    }
+    return null;
+  }
+
   Future<List<CheckHistoryEntry>> loadChecks({
     required DateTime dateFrom,
     required DateTime dateTo,

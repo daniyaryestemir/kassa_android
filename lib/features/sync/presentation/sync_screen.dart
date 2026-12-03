@@ -4,9 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/sync/sync_progress.dart';
-import '../../../widgets/error_view.dart';
-import '../../../widgets/loading_view.dart';
-import '../../kassa/presentation/kassa_sync_screen.dart';
 import '../data/sync_overview_repository.dart';
 
 class SyncScreen extends StatefulWidget {
@@ -21,42 +18,16 @@ class _SyncScreenState extends State<SyncScreen> {
   final _logController = ScrollController();
   final List<_SyncLogEntry> _logEntries = [];
 
-  SyncOverviewStatus? _status;
   SyncProgress? _progress;
-  bool _isLoading = true;
   bool _isSyncing = false;
   bool _cancelRequested = false;
   String? _errorMessage;
   String _statusMessage = 'Готово к синхронизации';
 
   @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
   void dispose() {
     _logController.dispose();
     super.dispose();
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    try {
-      final status = await _repository.load();
-      if (!mounted) return;
-      setState(() => _status = status);
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _errorMessage = error.toString());
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
   }
 
   void _addLog(String message, _SyncLogType type) {
@@ -99,7 +70,6 @@ class _SyncScreenState extends State<SyncScreen> {
           _addLog(progress.message, _SyncLogType.info);
         },
       );
-      await _load();
       if (!mounted) return;
       final summary = 'Готово: товары ${result.productsSynced}, '
           'поступления ${result.receiptsSynced}, чеки ${result.checksSynced}';
@@ -153,7 +123,6 @@ class _SyncScreenState extends State<SyncScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final status = _status;
     final progress = _progress;
     final progressValue = progress == null || progress.totalSteps == 0
         ? 0.0
@@ -162,103 +131,71 @@ class _SyncScreenState extends State<SyncScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Синхронизация с сервером'),
-        actions: [
-          IconButton(
-            onPressed: _isLoading || _isSyncing ? null : _load,
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Обновить статус',
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          _SyncProgressCard(
+            isSyncing: _isSyncing,
+            isCancellationRequested: _cancelRequested,
+            message: _statusMessage,
+            progress: progressValue,
+            step: progress?.step,
+            totalSteps: progress?.totalSteps,
           ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _isSyncing ? null : _syncAll,
+                  icon: const Icon(Icons.sync),
+                  label: Text(
+                      _isSyncing ? 'Синхронизация...' : 'Синхронизировать'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              OutlinedButton.icon(
+                onPressed: _isSyncing ? _cancelSync : null,
+                icon: const Icon(Icons.stop_circle_outlined),
+                label: const Text('Отмена'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Журнал синхронизации',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: _logEntries.isEmpty ? null : _copyLog,
+                icon: const Icon(Icons.copy_outlined, size: 18),
+                label: const Text('Копировать'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _SyncLogPanel(
+            entries: _logEntries,
+            controller: _logController,
+          ),
+          if (_errorMessage != null) ...[
+            const SizedBox(height: 12),
+            _MessageCard(
+              message: _errorMessage!,
+              color: const Color(0xFFBE123C),
+              icon: Icons.error_outline,
+            ),
+          ],
         ],
       ),
-      body: _isLoading
-          ? const LoadingView()
-          : _errorMessage != null && status == null
-              ? ErrorView(message: _errorMessage!, onRetry: _load)
-              : ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    _SyncProgressCard(
-                      isSyncing: _isSyncing,
-                      isCancellationRequested: _cancelRequested,
-                      message: _statusMessage,
-                      progress: progressValue,
-                      step: progress?.step,
-                      totalSteps: progress?.totalSteps,
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: FilledButton.icon(
-                            onPressed: _isSyncing ? null : _syncAll,
-                            icon: const Icon(Icons.sync),
-                            label: Text(_isSyncing
-                                ? 'Синхронизация...'
-                                : 'Синхронизировать'),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        OutlinedButton.icon(
-                          onPressed: _isSyncing ? _cancelSync : null,
-                          icon: const Icon(Icons.stop_circle_outlined),
-                          label: const Text('Отмена'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                    Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            'Журнал синхронизации',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        TextButton.icon(
-                          onPressed: _logEntries.isEmpty ? null : _copyLog,
-                          icon: const Icon(Icons.copy_outlined, size: 18),
-                          label: const Text('Копировать'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    _SyncLogPanel(
-                      entries: _logEntries,
-                      controller: _logController,
-                    ),
-                    if (_errorMessage != null) ...[
-                      const SizedBox(height: 12),
-                      _MessageCard(
-                        message: _errorMessage!,
-                        color: const Color(0xFFBE123C),
-                        icon: Icons.error_outline,
-                      ),
-                    ],
-                    if (status != null) ...[
-                      const SizedBox(height: 20),
-                      const Text(
-                        'Состояние данных',
-                        style: TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 8),
-                      for (final entity in status.entities)
-                        _SyncEntityCard(
-                          item: entity,
-                          onTap: entity.id == 'checks'
-                              ? () => Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => const KassaSyncScreen(),
-                                    ),
-                                  )
-                              : null,
-                        ),
-                    ],
-                  ],
-                ),
     );
   }
 }
@@ -386,42 +323,6 @@ class _MessageCard extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(child: Text(message, style: TextStyle(color: color))),
         ],
-      ),
-    );
-  }
-}
-
-class _SyncEntityCard extends StatelessWidget {
-  const _SyncEntityCard({required this.item, this.onTap});
-
-  final SyncEntityStatus item;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final hasProblem = item.failedCount > 0;
-    final hasQueue = item.pendingCount > 0;
-    final accent = hasProblem
-        ? const Color(0xFFBE123C)
-        : hasQueue
-            ? const Color(0xFFD97706)
-            : const Color(0xFF15803D);
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: ListTile(
-        contentPadding: const EdgeInsets.all(14),
-        leading: CircleAvatar(
-          backgroundColor: accent.withValues(alpha: .12),
-          child: Icon(Icons.sync, color: accent),
-        ),
-        title: Text(item.title),
-        subtitle: Text(
-          '${item.subtitle}\n'
-          'Последняя синхронизация: ${item.lastSyncedAt ?? 'ещё не выполнялась'}\n'
-          'Очередь: ${item.pendingCount} | Ошибки: ${item.failedCount}',
-        ),
-        trailing: onTap == null ? null : const Icon(Icons.chevron_right),
-        onTap: onTap,
       ),
     );
   }

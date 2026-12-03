@@ -244,163 +244,167 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Оплата')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-        children: [
-          _buildTotalCard(),
-          const SizedBox(height: 18),
-          const _SectionTitle('Способ оплаты'),
-          SegmentedButton<String>(
-            showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(value: 'cash', label: Text('Наличные')),
-              ButtonSegment(value: 'card', label: Text('Карта')),
-              ButtonSegment(value: 'mixed', label: Text('Смешанный')),
-            ],
-            selected: {_method},
-            onSelectionChanged: (selection) => _setMethod(selection.first),
-          ),
-          const SizedBox(height: 16),
-          if (_method == 'mixed') ...[
-            _AmountField(
-              label: 'Наличные',
-              controller: _mixedCashController,
-              autofocus: true,
-              onChanged: (_) => setState(() {}),
-            ),
-            const SizedBox(height: 12),
-            _AmountField(
-              label: 'Карта',
-              controller: _mixedCardController,
-              onChanged: (_) => setState(() {}),
-            ),
-          ] else
-            _AmountField(
-              label: 'Внесённая сумма',
-              controller: _amountController,
-              autofocus: true,
-              onChanged: (_) => setState(() {}),
-            ),
-          const SizedBox(height: 14),
-          _buildChangeBox(missing),
-          if (missing > 0) ...[
-            const SizedBox(height: 10),
-            _buildDebtCard(missing),
-          ],
-          const SizedBox(height: 22),
-          const _SectionTitle('Клиент и бонусы'),
-          _buildClientCard(),
-          if (client != null) ...[
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: _BonusActionButton(
-                    label: 'Накопить',
-                    color: _cashColor,
-                    selected: _bonusAction == 'accumulate',
-                    onTap: () => _setBonusAction('accumulate'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _BonusActionButton(
-                    label: 'Потратить',
-                    color: _dangerColor,
-                    selected: _bonusAction == 'spend',
-                    onTap: () => _setBonusAction('spend'),
-                  ),
-                ),
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          children: [
+            _buildTotalCard(),
+            const SizedBox(height: 18),
+            const _SectionTitle('Способ оплаты'),
+            SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: 'cash', label: Text('Наличные')),
+                ButtonSegment(value: 'card', label: Text('Карта')),
+                ButtonSegment(value: 'mixed', label: Text('Смешанный')),
               ],
+              selected: {_method},
+              onSelectionChanged: (selection) => _setMethod(selection.first),
             ),
+            const SizedBox(height: 16),
+            if (_method == 'mixed') ...[
+              _AmountField(
+                label: 'Наличные',
+                controller: _mixedCashController,
+                autofocus: true,
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(height: 12),
+              _AmountField(
+                label: 'Карта',
+                controller: _mixedCardController,
+                onChanged: (_) => setState(() {}),
+              ),
+            ] else
+              _AmountField(
+                label: 'Внесённая сумма',
+                controller: _amountController,
+                autofocus: true,
+                onChanged: (_) => setState(() {}),
+              ),
+            const SizedBox(height: 14),
+            _buildChangeBox(missing),
+            if (missing > 0) ...[
+              const SizedBox(height: 10),
+              _buildDebtCard(missing),
+            ],
             const SizedBox(height: 12),
-            if (_bonusAction == 'accumulate')
+            _buildAcceptButton(missing),
+            const SizedBox(height: 22),
+            const _SectionTitle('Клиент и бонусы'),
+            _buildClientCard(),
+            if (client != null) ...[
+              const SizedBox(height: 12),
               Row(
                 children: [
-                  SizedBox(
-                    width: 120,
-                    child: TextField(
-                      controller: _percentController,
-                      textAlign: TextAlign.right,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      inputFormatters: [
-                        FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
-                      ],
-                      onTap: () => _selectAll(_percentController),
-                      onChanged: (_) => setState(() {}),
-                      decoration: const InputDecoration(
-                        labelText: 'Процент',
-                        suffixText: '%',
-                        isDense: true,
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
                   Expanded(
-                    child: Text(
-                      'Бонус +$_pointsEarned',
-                      textAlign: TextAlign.right,
-                      style: const TextStyle(
-                        color: _cashColor,
-                        fontWeight: FontWeight.w700,
-                      ),
+                    child: _BonusActionButton(
+                      label: 'Накопить',
+                      color: _cashColor,
+                      selected: _bonusAction == 'accumulate',
+                      onTap: () => _setBonusAction('accumulate'),
                     ),
                   ),
-                ],
-              )
-            else
-              Row(
-                children: [
-                  SizedBox(
-                    width: 140,
-                    child: TextField(
-                      controller: _spendController,
-                      textAlign: TextAlign.right,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                      ],
-                      onTap: () => _selectAll(_spendController),
-                      onChanged: _onSpendChanged,
-                      decoration: const InputDecoration(
-                        labelText: 'Списать',
-                        isDense: true,
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 10),
                   Expanded(
-                    child: Text(
-                      'Доступно: ${client.points}',
-                      textAlign: TextAlign.right,
-                      style: const TextStyle(color: Colors.black54),
+                    child: _BonusActionButton(
+                      label: 'Потратить',
+                      color: _dangerColor,
+                      selected: _bonusAction == 'spend',
+                      onTap: () => _setBonusAction('spend'),
                     ),
                   ),
                 ],
               ),
+              const SizedBox(height: 12),
+              if (_bonusAction == 'accumulate')
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 120,
+                      child: TextField(
+                        controller: _percentController,
+                        textAlign: TextAlign.right,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+                        ],
+                        onTap: () => _selectAll(_percentController),
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(
+                          labelText: 'Процент',
+                          suffixText: '%',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Бонус +$_pointsEarned',
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(
+                          color: _cashColor,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                )
+              else
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 140,
+                      child: TextField(
+                        controller: _spendController,
+                        textAlign: TextAlign.right,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                        ],
+                        onTap: () => _selectAll(_spendController),
+                        onChanged: _onSpendChanged,
+                        decoration: const InputDecoration(
+                          labelText: 'Списать',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Доступно: ${client.points}',
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(color: Colors.black54),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
           ],
-        ],
-      ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-          child: FilledButton(
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
-              backgroundColor: missing > 0 ? _debtColor : _cashColor,
-            ),
-            onPressed: _accept,
-            child: Text(
-              missing > 0
-                  ? 'Принять в долг · ${formatTenge(_finalTotal)}'
-                  : 'Принять · ${formatTenge(_finalTotal)}',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-            ),
-          ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildAcceptButton(double missing) {
+    return FilledButton(
+      style: FilledButton.styleFrom(
+        minimumSize: const Size.fromHeight(52),
+        backgroundColor: missing > 0 ? _debtColor : _cashColor,
+      ),
+      onPressed: _accept,
+      child: Text(
+        missing > 0
+            ? 'Принять в долг · ${formatTenge(_finalTotal)}'
+            : 'Принять · ${formatTenge(_finalTotal)}',
+        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
       ),
     );
   }

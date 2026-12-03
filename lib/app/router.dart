@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/auth/user_session.dart';
 import '../features/auth/presentation/accounts_screen.dart';
+import '../features/cashflow/presentation/cashflow_screen.dart';
 import '../features/checks/presentation/checks_screen.dart';
 import '../features/dashboard/presentation/dashboard_screen.dart';
 import '../features/kassa/presentation/kassa_screen.dart';
@@ -9,7 +10,6 @@ import '../features/nomenklatura/presentation/nomenklatura_screen.dart';
 import '../features/otchety/presentation/otchety_screen.dart';
 import '../features/postupleniya/presentation/postupleniya_screen.dart';
 import '../features/print_queue/presentation/print_queue_screen.dart';
-import '../features/quick_products/presentation/quick_products_editor_screen.dart';
 import '../features/settings/presentation/mysql_diagnostics_screen.dart';
 import '../features/settings/presentation/settings_screen.dart';
 import '../features/sync/presentation/sync_screen.dart';
@@ -17,6 +17,7 @@ import '../features/sync/presentation/sync_screen.dart';
 class AppRouter {
   static const home = '/';
   static const checks = '/checks';
+  static const cashflow = '/cashflow';
   static const otchety = '/otchety';
   static const printQueue = '/print-queue';
   static const settings = '/settings';
@@ -30,6 +31,8 @@ class AppRouter {
         return MaterialPageRoute(builder: (_) => const HomeShell());
       case checks:
         return MaterialPageRoute(builder: (_) => const ChecksScreen());
+      case cashflow:
+        return MaterialPageRoute(builder: (_) => const CashflowScreen());
       case otchety:
         return MaterialPageRoute(builder: (_) => const OtchetyScreen());
       case printQueue:
@@ -72,7 +75,7 @@ class _HomeShellState extends State<HomeShell> {
     _HomeTab('more', Icons.more_horiz, 'Еще', MoreScreen()),
   ];
 
-  String? _selectedKey;
+  String? _selectedKey = 'kassa';
 
   @override
   void initState() {
@@ -243,25 +246,15 @@ class MoreScreen extends StatelessWidget {
                 icon: Icons.sync_outlined,
                 onTap: () => Navigator.of(context).pushNamed(AppRouter.sync),
               ),
-              const SizedBox(height: 12),
-              _MoreTile(
-                title: 'Чеки',
-                subtitle: 'История продаж за период и детали чеков',
-                icon: Icons.receipt_long_outlined,
-                onTap: () => Navigator.of(context).pushNamed(AppRouter.checks),
-              ),
-              const SizedBox(height: 12),
-              _MoreTile(
-                title: 'Быстрые товары',
-                subtitle: '40 кнопок кассы: товары, подписи и порядок',
-                icon: Icons.bolt_outlined,
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const QuickProductsEditorScreen(),
-                  ),
-                ),
-              ),
               if (isAdmin) ...[
+                const SizedBox(height: 12),
+                _MoreTile(
+                  title: 'Движение денежных средств',
+                  subtitle: 'Расходы, переводы, долги и остатки по кассе',
+                  icon: Icons.account_balance_wallet_outlined,
+                  onTap: () =>
+                      Navigator.of(context).pushNamed(AppRouter.cashflow),
+                ),
                 const SizedBox(height: 12),
                 _MoreTile(
                   title: 'Отчет',
@@ -286,15 +279,6 @@ class MoreScreen extends StatelessWidget {
                 icon: Icons.settings_outlined,
                 onTap: () =>
                     Navigator.of(context).pushNamed(AppRouter.settings),
-              ),
-              const SizedBox(height: 12),
-              _MoreTile(
-                title: 'Диагностика MySQL',
-                subtitle:
-                    'Проверки сети, TLS, входа и чтения таблиц (только чтение)',
-                icon: Icons.monitor_heart_outlined,
-                onTap: () =>
-                    Navigator.of(context).pushNamed(AppRouter.mysqlDiagnostics),
               ),
             ],
           ),

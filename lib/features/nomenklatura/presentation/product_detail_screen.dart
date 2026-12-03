@@ -4,6 +4,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../data/product_model.dart';
 import '../data/products_repository.dart';
 import 'barcode_scanner_screen.dart';
+import 'product_links_dialog.dart';
 
 class ProductDetailScreen extends StatefulWidget {
   const ProductDetailScreen({super.key, required this.product});
@@ -173,6 +174,17 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
+  Future<void> _openLinks() {
+    return showDialog<void>(
+      context: context,
+      builder: (_) => ProductLinksDialog(
+        productUuid: widget.product.uuid,
+        productName: widget.product.name,
+        repository: _repository,
+      ),
+    );
+  }
+
   String? _requiredText(String? value) =>
       value == null || value.trim().isEmpty ? 'Заполните поле' : null;
 
@@ -186,6 +198,11 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         appBar: AppBar(
           title: const Text('Карточка товара'),
           actions: [
+            IconButton(
+              onPressed: _isSaving ? null : _openLinks,
+              tooltip: 'Привязка к товару',
+              icon: const Icon(Icons.link_rounded),
+            ),
             TextButton(
               onPressed: _isSaving ? null : _save,
               child: const Text('СОХРАНИТЬ'),

@@ -1,6 +1,7 @@
 import 'package:sqflite/sqflite.dart';
 
 import '../../../core/database/app_database.dart';
+import '../../nomenklatura/data/product_link.dart';
 import '../../nomenklatura/data/product_model.dart';
 import '../../nomenklatura/data/products_local_data_source.dart';
 import 'local_check_models.dart';
@@ -18,6 +19,10 @@ class KassaLocalDataSource {
 
   Future<List<ProductModel>> getProducts({String query = ''}) {
     return _productsLocalDataSource.getProducts(query: query);
+  }
+
+  Future<Map<String, List<ProductLink>>> getProductLinks() {
+    return _productsLocalDataSource.getProductLinks();
   }
 
   Future<List<LocalCheckModel>> getRecentChecks({int limit = 3}) async {
