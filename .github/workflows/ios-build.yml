@@ -28,6 +28,13 @@ jobs:
       - name: Install Flutter dependencies
         run: flutter pub get
 
+      - name: Install and verify CocoaPods dependencies
+        run: |
+          cd ios
+          rm -rf Pods
+          pod install --repo-update
+          diff Podfile.lock Pods/Manifest.lock
+
       - name: Build iOS app without Apple signing
         env:
           API_BASE_URL: ${{ inputs.api_base_url }}
