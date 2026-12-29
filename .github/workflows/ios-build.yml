@@ -1,0 +1,53 @@
+name: Build iOS (unsigned)
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: "Backend URL reachable from the iPhone, e.g. https://api.example.com"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      - name: Build iOS app without Apple signing
+        env:
+          API_BASE_URL: ${{ inputs.api_base_url }}
+        run: |
+          if [ -n "$API_BASE_URL" ]; then
+            flutter build ios --release --no-codesign --dart-define="API_BASE_URL=$API_BASE_URL"
+          else
+            flutter build ios --release --no-codesign
+          fi
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/Kassa.app
+          /usr/bin/zip -qry Kassa-unsigned.ipa Payload
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kassa-unsigned-IPA
+          path: Kassa-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
