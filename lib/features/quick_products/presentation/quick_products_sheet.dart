@@ -70,7 +70,7 @@ class _QuickProductsSheetState extends State<QuickProductsSheet> {
     await _load(showLoading: false);
   }
 
-  void _addFromSlot(QuickProductSlot slot) {
+  void _addFromSlot(QuickProductSlot slot, {bool closeSheet = true}) {
     final product = slot.product;
     if (product == null) {
       setState(() {
@@ -80,7 +80,9 @@ class _QuickProductsSheetState extends State<QuickProductsSheet> {
       return;
     }
     widget.onProductSelected(product);
-    Navigator.of(context).pop();
+    if (closeSheet) {
+      Navigator.of(context).pop();
+    }
   }
 
   @override
@@ -109,7 +111,7 @@ class _QuickProductsSheetState extends State<QuickProductsSheet> {
   Widget _buildHeader(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 10, 8, 8),
+      padding: const EdgeInsets.fromLTRB(10, 6, 4, 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -157,8 +159,8 @@ class _QuickProductsSheetState extends State<QuickProductsSheet> {
 
   Widget _buildNotice(String text) {
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      margin: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       decoration: BoxDecoration(
         color: const Color(0xFFFFF7ED),
         borderRadius: BorderRadius.circular(10),
@@ -195,18 +197,14 @@ class _QuickProductsSheetState extends State<QuickProductsSheet> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final columns = constraints.maxWidth >= 1000
-            ? 10
-            : constraints.maxWidth >= 700
-                ? 6
-                : 4;
+        const columns = 10;
         return GridView.builder(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          padding: const EdgeInsets.fromLTRB(6, 2, 6, 6),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,
-            childAspectRatio: columns >= 6 ? 1.15 : 1.05,
-            crossAxisSpacing: 8,
-            mainAxisSpacing: 8,
+            childAspectRatio: 0.82,
+            crossAxisSpacing: 4,
+            mainAxisSpacing: 4,
           ),
           itemCount: quickProductsSlotCount,
           itemBuilder: (context, index) {
@@ -216,13 +214,18 @@ class _QuickProductsSheetState extends State<QuickProductsSheet> {
                 position: index,
                 slot: null,
                 onTap: null,
+                onAddTap: null,
               );
             }
             final configuredSlot = slot;
+            final canAdd = configuredSlot.product != null;
             return _QuickProductTile(
               position: index,
               slot: configuredSlot,
               onTap: () => _addFromSlot(configuredSlot),
+              onAddTap: canAdd
+                  ? () => _addFromSlot(configuredSlot, closeSheet: false)
+                  : null,
             );
           },
         );
@@ -274,11 +277,13 @@ class _QuickProductTile extends StatelessWidget {
     required this.position,
     required this.slot,
     required this.onTap,
+    required this.onAddTap,
   });
 
   final int position;
   final QuickProductSlot? slot;
   final VoidCallback? onTap;
+  final VoidCallback? onAddTap;
 
   @override
   Widget build(BuildContext context) {
@@ -302,56 +307,101 @@ class _QuickProductTile extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
+        child: Stack(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 2, 20, 2),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  Text(
+                    quickProductsSlotLabel(position),
+                    maxLines: 1,
+                    overflow: TextOverflow.clip,
+                    style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w600,
+                      color: foreground.withValues(alpha: 0.65),
+                    ),
+                  ),
                   Expanded(
-                    child: Text(
-                      quickProductsSlotLabel(position),
-                      maxLines: 1,
-                      overflow: TextOverflow.clip,
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        color: foreground.withValues(alpha: 0.65),
+                    child: Center(
+                      child: Text(
+                        slot == null ? 'Пусто' : slot.displayName,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 10,
+                          height: 1.15,
+                          fontWeight:
+                              slot == null ? FontWeight.w500 : FontWeight.w700,
+                          color: slot == null
+                              ? foreground.withValues(alpha: 0.5)
+                              : foreground,
+                        ),
                       ),
                     ),
                   ),
-                  Icon(
-                    slot == null
-                        ? Icons.add
-                        : isMissingProduct
-                            ? Icons.error_outline
-                            : Icons.add_circle_outline,
-                    size: 14,
-                    color:
-                        foreground.withValues(alpha: slot == null ? 0.3 : 0.7),
-                  ),
                 ],
               ),
-              Expanded(
-                child: Center(
-                  child: Text(
-                    slot == null ? 'Пусто' : slot.displayName,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight:
-                          slot == null ? FontWeight.w500 : FontWeight.w700,
-                      color: slot == null
-                          ? foreground.withValues(alpha: 0.5)
-                          : foreground,
-                    ),
-                  ),
-                ),
+            ),
+            Positioned(
+              top: 0,
+              right: 0,
+              child: _buildCornerAction(
+                foreground: foreground,
+                isEmpty: slot == null,
+                isMissingProduct: isMissingProduct,
               ),
-            ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCornerAction({
+    required Color foreground,
+    required bool isEmpty,
+    required bool isMissingProduct,
+  }) {
+    if (isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.all(3),
+        child: Icon(
+          Icons.add,
+          size: 14,
+          color: foreground.withValues(alpha: 0.3),
+        ),
+      );
+    }
+
+    if (isMissingProduct) {
+      return Padding(
+        padding: const EdgeInsets.all(3),
+        child: Icon(
+          Icons.error_outline,
+          size: 15,
+          color: foreground.withValues(alpha: 0.75),
+        ),
+      );
+    }
+
+    return Tooltip(
+      message: 'Добавить, не закрывая',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onAddTap,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.all(3),
+            child: Icon(
+              Icons.add_circle,
+              size: 18,
+              color: foreground.withValues(alpha: 0.9),
+            ),
           ),
         ),
       ),

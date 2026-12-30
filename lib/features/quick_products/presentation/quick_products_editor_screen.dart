@@ -142,24 +142,18 @@ class _QuickProductsEditorScreenState extends State<QuickProductsEditorScreen> {
     final theme = Theme.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final columns = constraints.maxWidth >= 1000
-            ? 10
-            : constraints.maxWidth >= 760
-                ? 8
-                : constraints.maxWidth >= 520
-                    ? 5
-                    : 4;
+        const columns = 10;
         return CustomScrollView(
           slivers: [
             SliverToBoxAdapter(child: _buildIntro(theme, data)),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
               sliver: SliverGrid(
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: columns,
-                  childAspectRatio: columns >= 8 ? 1.15 : 1.0,
-                  crossAxisSpacing: 8,
-                  mainAxisSpacing: 8,
+                  childAspectRatio: 0.82,
+                  crossAxisSpacing: 4,
+                  mainAxisSpacing: 4,
                 ),
                 delegate: SliverChildBuilderDelegate(
                   (context, index) => _EditorSlotTile(
@@ -179,7 +173,7 @@ class _QuickProductsEditorScreenState extends State<QuickProductsEditorScreen> {
 
   Widget _buildIntro(ThemeData theme, QuickProductsData data) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -289,7 +283,7 @@ class _EditorSlotTile extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(12),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+          padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
           child: Stack(
             children: [
               Positioned(
@@ -298,7 +292,7 @@ class _EditorSlotTile extends StatelessWidget {
                 child: Text(
                   quickProductsSlotLabel(position),
                   style: TextStyle(
-                    fontSize: 10,
+                    fontSize: 9,
                     fontWeight: FontWeight.w600,
                     color: foreground.withValues(alpha: 0.65),
                   ),
@@ -309,7 +303,7 @@ class _EditorSlotTile extends StatelessWidget {
                 right: 0,
                 child: Icon(
                   Icons.edit_outlined,
-                  size: 13,
+                  size: 11,
                   color: foreground.withValues(alpha: 0.6),
                 ),
               ),
@@ -319,11 +313,12 @@ class _EditorSlotTile extends StatelessWidget {
                   children: [
                     Text(
                       slot == null ? 'Пусто' : slot.displayName,
-                      maxLines: 2,
+                      maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: 10,
+                        height: 1.15,
                         fontWeight: slot == null
                             ? FontWeight.w500
                             : FontWeight.w700,
@@ -337,7 +332,7 @@ class _EditorSlotTile extends StatelessWidget {
                       Text(
                         'Нет товара',
                         style: TextStyle(
-                          fontSize: 9,
+                          fontSize: 8,
                           color: foreground.withValues(alpha: 0.85),
                         ),
                       ),
@@ -348,7 +343,7 @@ class _EditorSlotTile extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 10,
+                          fontSize: 9,
                           color: foreground.withValues(alpha: 0.8),
                         ),
                       ),
