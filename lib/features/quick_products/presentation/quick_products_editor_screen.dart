@@ -98,9 +98,14 @@ class _QuickProductsEditorScreenState extends State<QuickProductsEditorScreen> {
 
     await _load(showLoading: false);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          duration: const Duration(seconds: 1),
+        ),
+      );
   }
 
   @override
