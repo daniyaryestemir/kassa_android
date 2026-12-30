@@ -197,12 +197,12 @@ class _QuickProductsSheetState extends State<QuickProductsSheet> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        const columns = 10;
+        const columns = 4;
         return GridView.builder(
           padding: const EdgeInsets.fromLTRB(6, 2, 6, 6),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,
-            childAspectRatio: 0.82,
+            childAspectRatio: 1.45,
             crossAxisSpacing: 4,
             mainAxisSpacing: 4,
           ),

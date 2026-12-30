@@ -142,7 +142,7 @@ class _QuickProductsEditorScreenState extends State<QuickProductsEditorScreen> {
     final theme = Theme.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
-        const columns = 10;
+        const columns = 4;
         return CustomScrollView(
           slivers: [
             SliverToBoxAdapter(child: _buildIntro(theme, data)),
@@ -151,7 +151,7 @@ class _QuickProductsEditorScreenState extends State<QuickProductsEditorScreen> {
               sliver: SliverGrid(
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: columns,
-                  childAspectRatio: 0.82,
+                  childAspectRatio: 1.45,
                   crossAxisSpacing: 4,
                   mainAxisSpacing: 4,
                 ),
