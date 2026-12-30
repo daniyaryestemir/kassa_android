@@ -1,16 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../../../core/config/app_display_settings.dart';
+import '../../../core/sync/sync_controller.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../widgets/empty_view.dart';
 import '../../../widgets/error_view.dart';
 import '../../../widgets/loading_view.dart';
 import '../../checks/presentation/checks_screen.dart';
+import '../../sync/presentation/sync_screen.dart';
 import '../../nomenklatura/data/product_link.dart';
 import '../../nomenklatura/data/product_model.dart';
 import '../../nomenklatura/presentation/barcode_scanner_screen.dart';
 import '../../quick_products/presentation/quick_products_sheet.dart';
 import '../data/kassa_repository.dart';
+import '../../../core/telegram/telegram_notifier.dart';
 import '../data/payment_models.dart';
 import 'cart_controller.dart';
 import 'payment_screen.dart';
@@ -227,6 +231,7 @@ class _KassaScreenState extends State<KassaScreen> {
     return isRepeat;
   }
 
+  // ignore: unused_element
   Future<void> _scanAndAddProduct() async {
     if (!await _ensureCameraAccess() || !mounted) {
       return;
@@ -244,6 +249,7 @@ class _KassaScreenState extends State<KassaScreen> {
 
   /// Сканер не закрывается после каждого кода: можно набрать несколько товаров
   /// подряд и выйти вручную.
+  // ignore: unused_element
   Future<void> _scanContinuous() async {
     if (!await _ensureCameraAccess() || !mounted) {
       return;
@@ -289,6 +295,8 @@ class _KassaScreenState extends State<KassaScreen> {
   Future<void> _checkout(PaymentDetails payment) async {
     if (_cart.isEmpty || _isSubmitting) return;
     setState(() => _isSubmitting = true);
+    final cartItems = _cart.items.toList(growable: false);
+    final saleMode = _saleMode;
     try {
       await _repository.checkout(
         payload: _cart.toCheckoutPayload(
@@ -307,6 +315,13 @@ class _KassaScreenState extends State<KassaScreen> {
         _searchSession++;
       });
       await _loadData(showLoading: false);
+      // Telegram уведомление (в фоне, ошибки не ломают кассу)
+      // ignore: unawaited_futures
+      _notifyTelegramCheckout(
+        payment: payment,
+        saleMode: saleMode,
+        cartItems: cartItems,
+      );
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -320,13 +335,44 @@ class _KassaScreenState extends State<KassaScreen> {
     }
   }
 
-  Future<void> _editCartItem(CartItem item) async {
+  Future<void> _notifyTelegramCheckout({
+    required PaymentDetails payment,
+    required String saleMode,
+    required List<CartItem> cartItems,
+  }) async {
+    try {
+      var profit = 0.0;
+      for (final item in cartItems) {
+        final salePrice =
+            saleMode == 'wholesale' ? item.wholesalePrice : item.retailPrice;
+        profit += (salePrice - item.costPrice) * item.quantity;
+      }
+
+      final today = await _repository.getTodayTotals();
+      await TelegramNotifier.instance.notifyCheck(
+        checkSum: payment.totalAmount,
+        profit: profit,
+        cash: payment.cashAmount,
+        card: payment.cardAmount,
+        bonus: payment.bonusAmount,
+        debt: payment.debtAmount,
+        todaySales: today.sales,
+        todayProfit: today.profit,
+      );
+    } catch (e) {
+      // ignore: avoid_print
+      print('[telegram] Ошибка уведомления: $e');
+    }
+  }
+
+  Future<void> _editCartItem(CartItem item, {String focusField = 'quantity'}) async {
     final result = await showDialog<({int quantity, double price})>(
       context: context,
       builder: (_) => _CartItemEditDialog(
         name: item.name,
         initialQuantity: '${item.quantity}',
         initialPrice: _formatEditablePrice(item.priceForMode(_saleMode)),
+        focusField: focusField,
       ),
     );
     if (result == null) return;
@@ -348,6 +394,7 @@ class _KassaScreenState extends State<KassaScreen> {
           label: 'Вернуть',
           onPressed: () => _cart.restore(removed),
         ),
+        duration: const Duration(seconds: 1),
       ),
     );
   }
@@ -365,8 +412,63 @@ class _KassaScreenState extends State<KassaScreen> {
       appBar: AppBar(
         backgroundColor: accentColor,
         foregroundColor: Colors.white,
-        title: const Text('Касса'),
+        titleSpacing: 8,
+        title: TextButton.icon(
+          style: TextButton.styleFrom(
+            foregroundColor: isWholesale ? Colors.white : accentColor,
+            backgroundColor:
+                isWholesale ? const Color(0xFF2563EB) : Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          ),
+          onPressed: () => setState(() =>
+              _saleMode = _saleMode == 'retail' ? 'wholesale' : 'retail'),
+          icon: Icon(_saleMode == 'retail'
+              ? Icons.storefront_outlined
+              : Icons.inventory_2_outlined),
+          label: Text(_saleMode == 'retail' ? '\u0420\u043e\u0437\u043d\u0438\u0446\u0430' : '\u041e\u043f\u0442\u043e\u043c'),
+        ),
         actions: [
+          AnimatedBuilder(
+            animation: SyncController.instance,
+            builder: (context, _) {
+              final syncing = SyncController.instance.isSyncing;
+              if (syncing) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: IconButton.filled(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const SyncScreen()),
+                    ),
+                    tooltip: 'Синхронизация идёт...',
+                    style: IconButton.styleFrom(
+                      backgroundColor: const Color(0xFFF59E0B),
+                      foregroundColor: Colors.white,
+                    ),
+                    icon: const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                );
+              }
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: IconButton.filled(
+                  onPressed: () => SyncController.instance.syncAll(),
+                  tooltip: 'Синхронизировать',
+                  style: IconButton.styleFrom(
+                    backgroundColor: const Color(0xFF0EA5E9),
+                    foregroundColor: Colors.white,
+                  ),
+                  icon: const Icon(Icons.cloud_sync_rounded),
+                ),
+              );
+            },
+          ),
           if (_isRefreshing)
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 12),
@@ -384,7 +486,7 @@ class _KassaScreenState extends State<KassaScreen> {
           else
             IconButton(
               onPressed: _reload,
-              tooltip: 'Обновить',
+              tooltip: '\u041e\u0431\u043d\u043e\u0432\u0438\u0442\u044c',
               icon: const Icon(Icons.refresh_rounded),
             ),
           TextButton.icon(
@@ -396,22 +498,9 @@ class _KassaScreenState extends State<KassaScreen> {
               MaterialPageRoute(builder: (_) => const ChecksScreen()),
             ),
             icon: const Icon(Icons.receipt_long_outlined),
-            label: const Text('Чеки'),
+            label: const Text('\u0427\u0435\u043a\u0438'),
           ),
           const SizedBox(width: 4),
-          TextButton.icon(
-            style: TextButton.styleFrom(
-              foregroundColor: isWholesale ? Colors.white : accentColor,
-              backgroundColor:
-                  isWholesale ? const Color(0xFF2563EB) : Colors.white,
-            ),
-            onPressed: () => setState(() =>
-                _saleMode = _saleMode == 'retail' ? 'wholesale' : 'retail'),
-            icon: Icon(_saleMode == 'retail'
-                ? Icons.storefront_outlined
-                : Icons.inventory_2_outlined),
-            label: Text(_saleMode == 'retail' ? 'Розница' : 'Оптом'),
-          ),
         ],
       ),
       body: Column(children: [
@@ -495,18 +584,22 @@ class _KassaScreenState extends State<KassaScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     _ScanTile(
-                      onTap: _isSubmitting ? null : _scanAndAddProduct,
-                      color: accentColor,
-                      icon: Icons.barcode_reader,
-                      tooltip: 'Сканировать один товар',
+                      onTap: _isSubmitting || _cart.isEmpty
+                          ? null
+                          : () {
+                              _cart.clear();
+                              setState(() {});
+                            },
+                      color: const Color(0xFFB91C1C),
+                      icon: Icons.delete_sweep_outlined,
+                      tooltip: '\u041e\u0447\u0438\u0441\u0442\u0438\u0442\u044c \u0447\u0435\u043a',
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 10),
                     _ScanTile(
-                      onTap: _isSubmitting ? null : _scanContinuous,
-                      color: const Color(0xFF7C3AED),
+                      onTap: _isSubmitting ? null : _scanAndAddProduct,
+                      color: const Color(0xFF2563EB),
                       icon: Icons.barcode_reader,
-                      tooltip:
-                          'Серийное сканирование: камера остаётся открытой',
+                      tooltip: 'Сканировать штрихкод',
                     ),
                   ],
                 ),
@@ -526,7 +619,7 @@ class _KassaScreenState extends State<KassaScreen> {
               children: [
                 Row(
                   children: [
-                    Text('Корзина: ${formatPieces(_cart.totalItems)}',
+                    Text('Корзина: ${_cart.items.length}',
                         style: const TextStyle(
                             fontSize: 15, fontWeight: FontWeight.w700)),
                     const Spacer(),
@@ -612,34 +705,148 @@ class _KassaScreenState extends State<KassaScreen> {
                 ),
                 onDismissed: (_) => _removeCartItem(item),
                 child: Card(
-                    color: item.isBundle ? const Color(0xFFFFF3CD) : null,
-                    child: ListTile(
-                  onTap: () => _editCartItem(item),
-                  title: Text(item.name),
-                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Text(formatTenge(lineSum),
-                        style: const TextStyle(fontWeight: FontWeight.w700)),
-                    IconButton(
-                        onPressed: () => _cart.decrease(item.uuid),
-                        icon: const Icon(Icons.remove_circle_outline),
-                        style: _quantityButtonStyle),
-                    SizedBox(
-                      width: 38,
-                      child: Text(
-                        '${item.quantity} шт',
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 12.5, fontWeight: FontWeight.w600),
-                      ),
+                  color: item.isBundle ? const Color(0xFFFFF3CD) : null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                    child: AnimatedBuilder(
+                      animation: AppDisplaySettings.instance,
+                      builder: (context, _) {
+                        final ds = AppDisplaySettings.instance;
+                        final qtyText = '${item.quantity}\u0448\u0442';
+                        final priceText = '${formatMoneyShort(item.priceForMode(_saleMode))}\u20B8';
+                        final sumText = '${formatMoneyShort(lineSum)}\u20B8';
+                        final xSep = ds.spaceAroundX ? ' x ' : 'x';
+                        final eqSep = ds.spaceAroundEquals ? ' = ' : '=';
+                        return Row(
+                          children: [
+                            Expanded(
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: () =>
+                                    _editCartItem(item, focusField: 'quantity'),
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 4),
+                                  child: Text(
+                                    item.name,
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.black,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (ds.showNameSeparator) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                width: 1,
+                                height: 28,
+                                color: const Color(0xFFE5E7EB),
+                              ),
+                              const SizedBox(width: 8),
+                            ] else
+                              const SizedBox(width: 8),
+                            Expanded(
+                              child: Wrap(
+                                alignment: WrapAlignment.end,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(6),
+                                    onTap: () => _editCartItem(
+                                      item,
+                                      focusField: 'quantity',
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 4,
+                                      ),
+                                      child: Text(
+                                        qtyText,
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.black,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 2,
+                                      vertical: 4,
+                                    ),
+                                    child: Text(
+                                      xSep,
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.black54,
+                                      ),
+                                    ),
+                                  ),
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(6),
+                                    onTap: () => _editCartItem(
+                                      item,
+                                      focusField: 'price',
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 4,
+                                      ),
+                                      child: Text(
+                                        priceText,
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.black,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  if (ds.showSum) ...[
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 4,
+                                      ),
+                                      child: Text(
+                                        eqSep,
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.black54,
+                                        ),
+                                      ),
+                                    ),
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 4,
+                                      ),
+                                      child: Text(
+                                        sumText,
+                                        softWrap: true,
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w800,
+                                          color: Colors.black,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
-                    IconButton(
-                        onPressed: () => _cart.increase(item.uuid),
-                        icon: const Icon(Icons.add_circle_outline),
-                        style: _quantityButtonStyle),
-                  ]),
-                )),
+                  ),
+                ),
               );
             },
           ),
@@ -693,11 +900,13 @@ class _CartItemEditDialog extends StatefulWidget {
     required this.name,
     required this.initialQuantity,
     required this.initialPrice,
+    this.focusField = 'quantity',
   });
 
   final String name;
   final String initialQuantity;
   final String initialPrice;
+  final String focusField;
 
   @override
   State<_CartItemEditDialog> createState() => _CartItemEditDialogState();
@@ -706,19 +915,34 @@ class _CartItemEditDialog extends StatefulWidget {
 class _CartItemEditDialogState extends State<_CartItemEditDialog> {
   late final TextEditingController _quantityController;
   late final TextEditingController _priceController;
+  late final FocusNode _quantityFocusNode;
+  late final FocusNode _priceFocusNode;
 
   @override
   void initState() {
     super.initState();
     _quantityController = TextEditingController(text: widget.initialQuantity);
     _priceController = TextEditingController(text: widget.initialPrice);
-    _selectAll(_quantityController);
+    _quantityFocusNode = FocusNode();
+    _priceFocusNode = FocusNode();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (widget.focusField == 'price') {
+        _priceFocusNode.requestFocus();
+        _selectAll(_priceController);
+      } else {
+        _quantityFocusNode.requestFocus();
+        _selectAll(_quantityController);
+      }
+    });
   }
 
   @override
   void dispose() {
     _quantityController.dispose();
     _priceController.dispose();
+    _quantityFocusNode.dispose();
+    _priceFocusNode.dispose();
     super.dispose();
   }
 
@@ -746,21 +970,22 @@ class _CartItemEditDialogState extends State<_CartItemEditDialog> {
           children: [
             TextField(
               controller: _quantityController,
-              autofocus: true,
+              focusNode: _quantityFocusNode,
               onTap: () => _selectAll(_quantityController),
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                   labelText: 'Количество', suffixText: 'шт'),
               onSubmitted: (_) => _submit(),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _priceController,
+              focusNode: _priceFocusNode,
               onTap: () => _selectAll(_priceController),
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
               decoration:
-                  const InputDecoration(labelText: 'Цена', suffixText: '₸'),
+                  InputDecoration(labelText: 'Цена', suffixText: '₸'),
               onSubmitted: (_) => _submit(),
             ),
           ],
@@ -778,11 +1003,6 @@ class _CartItemEditDialogState extends State<_CartItemEditDialog> {
       );
 }
 
-final _quantityButtonStyle = IconButton.styleFrom(
-  visualDensity: VisualDensity.compact,
-  minimumSize: const Size(36, 36),
-  padding: EdgeInsets.zero,
-);
 
 String _formatEditablePrice(double value) =>
     value == value.truncateToDouble() ? value.toInt().toString() : '$value';
