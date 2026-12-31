@@ -47,16 +47,25 @@ jobs:
           fi
           BUILD_EXIT=$?
           set -e
-          if [ ! -d build/ios/iphoneos/Runner.app ]; then
+          APP_PATH="$(/usr/bin/find build -type d -name 'Runner.app' | head -n 1)"
+          if [ -z "$APP_PATH" ]; then
             echo "Runner.app not found after build (exit $BUILD_EXIT)"
+            echo "Build tree:"
+            /usr/bin/find build -maxdepth 4 -type d -name '*.app' || true
             exit $BUILD_EXIT
           fi
-          echo "Runner.app built successfully (flutter exit $BUILD_EXIT ignored because app artifact exists)."
+          echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
+          echo "Runner.app built successfully at $APP_PATH (flutter exit $BUILD_EXIT ignored because app artifact exists)."
 
       - name: Package unsigned IPA
         run: |
+          APP_PATH="${APP_PATH:-$(/usr/bin/find build -type d -name 'Runner.app' | head -n 1)}"
+          if [ -z "$APP_PATH" ]; then
+            echo "Runner.app not found for packaging"
+            exit 1
+          fi
           mkdir -p Payload
-          cp -R build/ios/iphoneos/Runner.app Payload/Kassa.app
+          cp -R "$APP_PATH" Payload/Kassa.app
           /usr/bin/zip -qry Kassa-unsigned.ipa Payload
 
       - name: Upload IPA artifact
