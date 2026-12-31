@@ -44,13 +44,9 @@ class _AccessBlockedAppState extends State<AccessBlockedApp> {
   bool _checking = false;
 
   Future<bool> _hasInternet() async {
-    for (final target in const [('8.8.8.8', 53), ('1.1.1.1', 53)]) {
+    for (final host in const ['8.8.8.8', '1.1.1.1']) {
       try {
-        final socket = await Socket.connect(
-          target.$1,
-          target.$2,
-          timeout: const Duration(seconds: 2),
-        );
+        final socket = await Socket.connect(host, 53, timeout: const Duration(seconds: 2));
         socket.destroy();
         return true;
       } catch (_) {}
