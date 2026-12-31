@@ -7,7 +7,6 @@ import '../../../widgets/loading_view.dart';
 import '../data/receipt_models.dart';
 import '../data/receipts_repository.dart';
 import 'new_receipt_screen.dart';
-import 'postuplenie_detail_screen.dart';
 
 class PostupleniyaScreen extends StatefulWidget {
   const PostupleniyaScreen({super.key});
@@ -249,13 +248,7 @@ class _PostupleniyaScreenState extends State<PostupleniyaScreen> {
                       final receipt = _receipts[index];
                       return _ReceiptTile(
                         item: receipt,
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => PostuplenieDetailScreen(
-                              receiptUuid: receipt.uuid,
-                            ),
-                          ),
-                        ),
+                        onTap: () => _editReceipt(receipt.uuid),
                         onEdit: () => _editReceipt(receipt.uuid),
                       );
                     },
@@ -301,6 +294,7 @@ class _ReceiptTile extends StatelessWidget {
                     style: const TextStyle(
                       fontSize: 14.5,
                       fontWeight: FontWeight.w700,
+                      color: Color(0xFF1D4ED8),
                     ),
                   ),
                 ),

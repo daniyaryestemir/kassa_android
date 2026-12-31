@@ -261,7 +261,7 @@ class _HeroCard extends StatelessWidget {
                         flex: 5,
                         child: _HeroMainStat(
                           label: 'Прибыль',
-                          value: _formatSignedAmount(stats.todayProfitTotal),
+                          value: _formatAmount(stats.todayProfitTotal),
                         ),
                       ),
                     ],
@@ -543,7 +543,7 @@ class _MonthlyMetrics extends StatelessWidget {
             icon: Icons.trending_up_rounded,
             color: dashboardProfitColor,
             title: 'Прибыль за месяц',
-            value: _formatSignedMoney(stats.monthProfitTotal),
+            value: _formatMoney(stats.monthProfitTotal),
             subtitle: marginLabel,
             badge: 'пр. месяц ${_formatMoney(stats.prevMonthProfitTotal)}',
           ),

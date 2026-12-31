@@ -31,6 +31,7 @@ class _ChecksScreenState extends State<ChecksScreen> {
   int _sortColumnIndex = 0;
   bool _sortAscending = false;
   bool _profitVisible = false;
+  int? _checksCount;
 
   @override
   void initState() {
@@ -50,8 +51,12 @@ class _ChecksScreenState extends State<ChecksScreen> {
     super.dispose();
   }
 
-  Future<List<CheckHistoryEntry>> _loadChecks() {
-    return _dataSource.loadChecks(dateFrom: _dateFrom, dateTo: _dateTo);
+  Future<List<CheckHistoryEntry>> _loadChecks() async {
+    final entries = await _dataSource.loadChecks(dateFrom: _dateFrom, dateTo: _dateTo);
+    if (mounted) {
+      setState(() => _checksCount = entries.length);
+    }
+    return entries;
   }
 
   void _reload() {
@@ -102,10 +107,13 @@ class _ChecksScreenState extends State<ChecksScreen> {
   Future<void> _toggleProfit() async {
     if (_profitVisible) {
       setState(() {
+        final field = _sortField(_sortColumnIndex);
         _profitVisible = false;
-        if (_sortColumnIndex == 8) {
+        if (field == _SortField.profit) {
           _sortColumnIndex = 0;
           _sortAscending = false;
+        } else if (_sortColumnIndex > 5) {
+          _sortColumnIndex -= 1;
         }
       });
       return;
@@ -114,7 +122,12 @@ class _ChecksScreenState extends State<ChecksScreen> {
     final password = await _askProfitPassword();
     if (!mounted || password == null) return;
     if (password == _profitPassword) {
-      setState(() => _profitVisible = true);
+      setState(() {
+        if (_sortColumnIndex > 4) {
+          _sortColumnIndex += 1;
+        }
+        _profitVisible = true;
+      });
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Неверный пароль')),
@@ -135,19 +148,39 @@ class _ChecksScreenState extends State<ChecksScreen> {
   }
 
   int _compareEntries(CheckHistoryEntry a, CheckHistoryEntry b) {
-    final result = switch (_sortColumnIndex) {
-      0 => (a.dateTime ?? DateTime(0)).compareTo(b.dateTime ?? DateTime(0)),
-      1 => a.debtorName.toLowerCase().compareTo(b.debtorName.toLowerCase()),
-      2 => a.debt.compareTo(b.debt),
-      3 => a.bonuses.compareTo(b.bonuses),
-      4 => a.cash.compareTo(b.cash),
-      5 => a.card.compareTo(b.card),
-      6 => a.total.compareTo(b.total),
-      7 => a.change.compareTo(b.change),
-      8 => a.profit.compareTo(b.profit),
-      _ => 0,
+    final field = _sortField(_sortColumnIndex);
+    final result = switch (field) {
+      _SortField.date =>
+        (a.dateTime ?? DateTime(0)).compareTo(b.dateTime ?? DateTime(0)),
+      _SortField.cash => a.cash.compareTo(b.cash),
+      _SortField.card => a.card.compareTo(b.card),
+      _SortField.total => a.total.compareTo(b.total),
+      _SortField.change => a.change.compareTo(b.change),
+      _SortField.profit => a.profit.compareTo(b.profit),
+      _SortField.debtor =>
+        a.debtorName.toLowerCase().compareTo(b.debtorName.toLowerCase()),
+      _SortField.debt => a.debt.compareTo(b.debt),
+      _SortField.bonuses => a.bonuses.compareTo(b.bonuses),
     };
     return _sortAscending ? result : -result;
+  }
+
+  _SortField _sortField(int columnIndex) {
+    final fields = <_SortField>[
+      _SortField.date,
+      _SortField.cash,
+      _SortField.card,
+      _SortField.total,
+      _SortField.change,
+      if (_profitVisible) _SortField.profit,
+      _SortField.debtor,
+      _SortField.debt,
+      _SortField.bonuses,
+    ];
+    if (columnIndex < 0 || columnIndex >= fields.length) {
+      return _SortField.date;
+    }
+    return fields[columnIndex];
   }
 
   List<CheckHistoryEntry> _visibleEntries(List<CheckHistoryEntry> entries) {
@@ -188,7 +221,7 @@ class _ChecksScreenState extends State<ChecksScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Чеки'),
+        title: Text(_checksCount == null ? 'Чеки' : 'Чеки ($_checksCount)'),
         actions: [
           IconButton(
             tooltip: _profitVisible ? 'Скрыть прибыль' : 'Показать прибыль',
@@ -259,34 +292,6 @@ class _ChecksScreenState extends State<ChecksScreen> {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              _query.isEmpty
-                                  ? 'Чеков: ${entries.length}'
-                                  : 'Найдено: ${visible.length} из ${entries.length}',
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.black54,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          if (entries.isNotEmpty)
-                            Text(
-                              _money(entries.fold<double>(
-                                0,
-                                (sum, entry) => sum + entry.total,
-                              )),
-                              style: const TextStyle(
-                                color: Colors.black87,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
                       if (entries.isEmpty)
                         const Padding(
                           padding: EdgeInsets.only(top: 24),
@@ -316,6 +321,18 @@ class _ChecksScreenState extends State<ChecksScreen> {
       ),
     );
   }
+}
+
+enum _SortField {
+  date,
+  cash,
+  card,
+  total,
+  change,
+  profit,
+  debtor,
+  debt,
+  bonuses,
 }
 
 class _PeriodCard extends StatelessWidget {
@@ -447,59 +464,93 @@ class _SummaryWrap extends StatelessWidget {
       profit += entry.profit;
     }
 
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        _TotalBadge(
-          label: 'Чеков',
-          value: '${entries.length}',
-          color: const Color(0xFF0F766E),
-        ),
-        _TotalBadge(
-          label: 'Сумма',
-          value: _money(total),
-          color: const Color(0xFFD97706),
-        ),
-        _TotalBadge(
-          label: 'Наличные',
-          value: _money(cash),
-          color: const Color(0xFF15803D),
-        ),
-        _TotalBadge(
-          label: 'Карта',
-          value: _money(card),
-          color: const Color(0xFF1D4ED8),
-        ),
-        _TotalBadge(
-          label: 'Сдача',
-          value: _money(change),
-          color: const Color(0xFFEA580C),
-        ),
-        _TotalBadge(
-          label: 'В долг',
-          value: _money(debt),
-          color: const Color(0xFFB91C1C),
-        ),
-        _TotalBadge(
-          label: 'Бонусы',
-          value: _formatNumber(bonuses),
-          color: const Color(0xFF7C3AED),
-        ),
-        if (profitVisible)
-          _TotalBadge(
-            label: 'Прибыль',
-            value: _signedMoney(profit),
-            color:
-                profit < 0 ? const Color(0xFFB91C1C) : const Color(0xFF15803D),
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: _MiniStat(
+                  label: 'Сумма',
+                  value: _money(total),
+                  color: const Color(0xFFD97706),
+                ),
+              ),
+              Expanded(
+                child: _MiniStat(
+                  label: 'Наличные',
+                  value: _money(cash),
+                  color: const Color(0xFF15803D),
+                ),
+              ),
+              Expanded(
+                child: _MiniStat(
+                  label: 'Карта',
+                  value: _money(card),
+                  color: const Color(0xFF1D4ED8),
+                ),
+              ),
+            ],
           ),
-      ],
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: _MiniStat(
+                  label: 'Сдача',
+                  value: _money(change),
+                  color: const Color(0xFFEA580C),
+                ),
+              ),
+              Expanded(
+                child: _MiniStat(
+                  label: 'В долг',
+                  value: _money(debt),
+                  color: const Color(0xFFB91C1C),
+                ),
+              ),
+              Expanded(
+                child: _MiniStat(
+                  label: 'Бонусы',
+                  value: _formatNumber(bonuses),
+                  color: const Color(0xFF7C3AED),
+                ),
+              ),
+            ],
+          ),
+          if (profitVisible) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: _MiniStat(
+                    label: 'Прибыль',
+                    value: _signedMoney(profit),
+                    color: profit < 0
+                        ? const Color(0xFFB91C1C)
+                        : const Color(0xFF15803D),
+                  ),
+                ),
+                const Expanded(child: SizedBox.shrink()),
+                const Expanded(child: SizedBox.shrink()),
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
 
-class _TotalBadge extends StatelessWidget {
-  const _TotalBadge({
+class _MiniStat extends StatelessWidget {
+  const _MiniStat({
     required this.label,
     required this.value,
     required this.color,
@@ -511,19 +562,33 @@ class _TotalBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        '$label: $value',
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-        ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 10,
+              color: Colors.black54,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -564,14 +629,14 @@ class _ChecksTable extends StatelessWidget {
           headingRowColor: const WidgetStatePropertyAll(Color(0xFFE0E0E0)),
           columns: [
             _column('Дата', numeric: false),
-            _column('Долг', numeric: false),
-            _column('В долг'),
-            _column('Бонусы'),
             _column('Наличные'),
             _column('Карта'),
             _column('Сумма'),
             _column('Сдача'),
             if (profitVisible) _column('Прибыль'),
+            _column('Долг', numeric: false),
+            _column('В долг'),
+            _column('Бонусы'),
           ],
           rows: [
             for (final entry in entries)
@@ -579,22 +644,6 @@ class _ChecksTable extends StatelessWidget {
                 onSelectChanged: (_) => onTap(entry),
                 cells: [
                   DataCell(_dateCell(entry)),
-                  DataCell(_textCell(entry.debtorName,
-                      color: entry.debtorName.isEmpty
-                          ? Colors.black54
-                          : const Color(0xFF8B0000))),
-                  DataCell(_moneyCell(
-                    entry.debt,
-                    background: entry.debt > 0 ? const Color(0xFFFFE6E6) : null,
-                    color: entry.debt > 0 ? const Color(0xFF8B0000) : null,
-                  )),
-                  DataCell(_textCell(
-                    entry.bonuses == 0 ? '' : _formatNumber(entry.bonuses),
-                    color: entry.bonuses > 0
-                        ? const Color(0xFFB8860B)
-                        : Colors.black87,
-                    center: true,
-                  )),
                   DataCell(_moneyCell(
                     entry.cash,
                     background: const Color(0xFFE6FFE6),
@@ -622,6 +671,22 @@ class _ChecksTable extends StatelessWidget {
                               ? const Color(0xFFFFC8C8)
                               : null,
                     )),
+                  DataCell(_textCell(entry.debtorName,
+                      color: entry.debtorName.isEmpty
+                          ? Colors.black54
+                          : const Color(0xFF8B0000))),
+                  DataCell(_moneyCell(
+                    entry.debt,
+                    background: entry.debt > 0 ? const Color(0xFFFFE6E6) : null,
+                    color: entry.debt > 0 ? const Color(0xFF8B0000) : null,
+                  )),
+                  DataCell(_textCell(
+                    entry.bonuses == 0 ? '' : _formatNumber(entry.bonuses),
+                    color: entry.bonuses > 0
+                        ? const Color(0xFFB8860B)
+                        : Colors.black87,
+                    center: true,
+                  )),
                 ],
               ),
           ],
