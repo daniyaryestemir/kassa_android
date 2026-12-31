@@ -41,9 +41,9 @@ jobs:
         run: |
           set +e
           if [ -n "$API_BASE_URL" ]; then
-            flutter build ios --release --no-codesign --dart-define="API_BASE_URL=$API_BASE_URL" 2>&1 | tee build_ios.log
+            flutter build ios --release --no-codesign --verbose --dart-define="API_BASE_URL=$API_BASE_URL" 2>&1 | tee build_ios.log
           else
-            flutter build ios --release --no-codesign 2>&1 | tee build_ios.log
+            flutter build ios --release --no-codesign --verbose 2>&1 | tee build_ios.log
           fi
           BUILD_EXIT=${PIPESTATUS[0]}
           set -e
