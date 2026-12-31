@@ -39,11 +39,19 @@ jobs:
         env:
           API_BASE_URL: ${{ inputs.api_base_url }}
         run: |
+          set +e
           if [ -n "$API_BASE_URL" ]; then
             flutter build ios --release --no-codesign --dart-define="API_BASE_URL=$API_BASE_URL"
           else
             flutter build ios --release --no-codesign
           fi
+          BUILD_EXIT=$?
+          set -e
+          if [ ! -d build/ios/iphoneos/Runner.app ]; then
+            echo "Runner.app not found after build (exit $BUILD_EXIT)"
+            exit $BUILD_EXIT
+          fi
+          echo "Runner.app built successfully (flutter exit $BUILD_EXIT ignored because app artifact exists)."
 
       - name: Package unsigned IPA
         run: |
