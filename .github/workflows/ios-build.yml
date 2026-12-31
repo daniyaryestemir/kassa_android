@@ -41,11 +41,11 @@ jobs:
         run: |
           set +e
           if [ -n "$API_BASE_URL" ]; then
-            flutter build ios --release --no-codesign --dart-define="API_BASE_URL=$API_BASE_URL"
+            flutter build ios --release --no-codesign --dart-define="API_BASE_URL=$API_BASE_URL" 2>&1 | tee build_ios.log
           else
-            flutter build ios --release --no-codesign
+            flutter build ios --release --no-codesign 2>&1 | tee build_ios.log
           fi
-          BUILD_EXIT=$?
+          BUILD_EXIT=${PIPESTATUS[0]}
           set -e
 
           APP_PATH=""
@@ -67,6 +67,16 @@ jobs:
           du -sh "$APP_PATH" || true
           ls -la "$APP_PATH" | head -n 20 || true
           echo "Runner.app built (flutter exit $BUILD_EXIT ignored because app artifact exists)."
+          exit $BUILD_EXIT
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-log
+          path: build_ios.log
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Package unsigned IPA
         run: |
