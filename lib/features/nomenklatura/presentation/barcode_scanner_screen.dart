@@ -21,7 +21,8 @@ class BarcodeScannerScreen extends StatefulWidget {
   State<BarcodeScannerScreen> createState() => _BarcodeScannerScreenState();
 }
 
-class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
+class _BarcodeScannerScreenState extends State<BarcodeScannerScreen>
+    with SingleTickerProviderStateMixin {
   /// Код принимается, только если пришёл в двух кадрах подряд: при быстром
   /// наведении первый кадр часто читается частично.
   static const _confirmWindow = Duration(milliseconds: 900);
@@ -32,10 +33,12 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
 
   final _controller = MobileScannerController(
     facing: CameraFacing.back,
+    autoStart: false,
     // normal вместо noDuplicates: код приходит повторно, и его можно
     // перепроверить, прежде чем добавлять товар.
     detectionSpeed: DetectionSpeed.normal,
     detectionTimeoutMs: 250,
+    cameraResolution: const Size(1920, 1080),
     formats: const [
       BarcodeFormat.ean13,
       BarcodeFormat.ean8,
@@ -44,8 +47,10 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
       BarcodeFormat.upcA,
       BarcodeFormat.upcE,
       BarcodeFormat.itf14,
+      BarcodeFormat.qrCode,
     ],
   );
+  var _zoomApplied = false;
   var _hasScanned = false;
   var _scannedCount = 0;
 
@@ -59,10 +64,44 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
   String? _lastAddedName;
   String? _lastErrorCode;
 
+  late final AnimationController _scanLineController;
+
+  @override
+  void initState() {
+    super.initState();
+    _scanLineController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2200),
+    )..repeat(reverse: true);
+    _startScanner();
+  }
+
+  Future<void> _startScanner() async {
+    try {
+      await _controller.start();
+      await _applyDefaultZoom();
+    } catch (_) {
+      // Ошибка старта отобразится в errorBuilder.
+    }
+  }
+
   @override
   void dispose() {
+    _scanLineController.dispose();
     _controller.dispose();
     super.dispose();
+  }
+
+  Future<void> _applyDefaultZoom() async {
+    if (_zoomApplied) return;
+    _zoomApplied = true;
+    try {
+      // Аналог веб-сканера: небольшой зум по умолчанию (примерно 2.3x на большинстве камер).
+      // mobile_scanner использует шкалу 0.0..1.0, поэтому берём умеренное значение.
+      await _controller.setZoomScale(0.33);
+    } catch (_) {
+      // На части устройств зум недоступен.
+    }
   }
 
   void _onDetect(BarcodeCapture capture) {
@@ -190,8 +229,47 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
                 width: 300,
                 height: 180,
                 decoration: BoxDecoration(
-                  border: Border.all(color: Colors.white, width: 2),
+                  border: Border.all(color: const Color(0xFF16A34A), width: 2.5),
                   borderRadius: BorderRadius.circular(16),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(13),
+                  child: AnimatedBuilder(
+                    animation: _scanLineController,
+                    builder: (context, _) {
+                      const topPad = 14.0;
+                      const bottomPad = 14.0;
+                      const travel = 180 - topPad - bottomPad - 2;
+                      final top = topPad + (_scanLineController.value * travel);
+                      return Stack(
+                        children: [
+                          Positioned(
+                            left: 14,
+                            right: 14,
+                            top: top,
+                            child: Container(
+                              height: 2,
+                              decoration: BoxDecoration(
+                                boxShadow: const [
+                                  BoxShadow(
+                                    color: Color(0x99FF5252),
+                                    blurRadius: 8,
+                                  ),
+                                ],
+                                gradient: const LinearGradient(
+                                  colors: [
+                                    Colors.transparent,
+                                    Color(0xFFFF5252),
+                                    Colors.transparent,
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ),
             ),

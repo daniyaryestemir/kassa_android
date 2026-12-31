@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/auth/user_session.dart';
+import '../core/sync/sync_controller.dart';
 import '../features/auth/presentation/accounts_screen.dart';
 import '../features/cashflow/presentation/cashflow_screen.dart';
 import '../features/checks/presentation/checks_screen.dart';
@@ -240,11 +241,27 @@ class MoreScreen extends StatelessWidget {
                     Navigator.of(context).pushNamed(AppRouter.accounts),
               ),
               const SizedBox(height: 12),
-              _MoreTile(
-                title: 'Синхронизация',
-                subtitle: 'Общий статус данных и ручной запуск sync',
-                icon: Icons.sync_outlined,
-                onTap: () => Navigator.of(context).pushNamed(AppRouter.sync),
+              AnimatedBuilder(
+                animation: SyncController.instance,
+                builder: (context, _) {
+                  final syncing = SyncController.instance.isSyncing;
+                  return _MoreTile(
+                    title: 'Синхронизация',
+                    subtitle: syncing
+                        ? 'Идёт синхронизация...'
+                        : 'Общий статус данных и ручной запуск sync',
+                    icon: Icons.sync_outlined,
+                    trailing: syncing
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.chevron_right),
+                    onTap: () =>
+                        Navigator.of(context).pushNamed(AppRouter.sync),
+                  );
+                },
               ),
               if (isAdmin) ...[
                 const SizedBox(height: 12),
@@ -294,12 +311,14 @@ class _MoreTile extends StatelessWidget {
     required this.subtitle,
     required this.icon,
     required this.onTap,
+    this.trailing = const Icon(Icons.chevron_right),
   });
 
   final String title;
   final String subtitle;
   final IconData icon;
   final VoidCallback onTap;
+  final Widget trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -309,7 +328,7 @@ class _MoreTile extends StatelessWidget {
         leading: Icon(icon, size: 30),
         title: Text(title),
         subtitle: Text(subtitle),
-        trailing: const Icon(Icons.chevron_right),
+        trailing: trailing,
         onTap: onTap,
       ),
     );

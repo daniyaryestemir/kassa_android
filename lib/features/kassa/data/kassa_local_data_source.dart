@@ -47,6 +47,21 @@ class KassaLocalDataSource {
     return rows.map(LocalCheckModel.fromDb).toList(growable: false);
   }
 
+  Future<List<LocalCheckModel>> getTodayChecks() async {
+    final db = await _database.database;
+    final now = DateTime.now();
+    final dayStart = DateTime(now.year, now.month, now.day).toIso8601String();
+    final dayEnd =
+        DateTime(now.year, now.month, now.day, 23, 59, 59, 999).toIso8601String();
+    final rows = await db.query(
+      'local_checks',
+      where: 'is_deleted = 0 AND data >= ? AND data <= ?',
+      whereArgs: [dayStart, dayEnd],
+      orderBy: 'data ASC',
+    );
+    return rows.map(LocalCheckModel.fromDb).toList(growable: false);
+  }
+
   Future<void> saveCheck(LocalCheckModel check) async {
     final db = await _database.database;
     await db.insert(

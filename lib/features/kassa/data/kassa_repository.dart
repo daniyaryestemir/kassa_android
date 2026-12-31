@@ -51,6 +51,13 @@ class KassaSyncStatus {
   final String? lastSyncedAt;
 }
 
+class TodayTotals {
+  const TodayTotals({required this.sales, required this.profit});
+
+  final double sales;
+  final double profit;
+}
+
 class KassaRepository {
   static Future<int>? _activeChecksSync;
 
@@ -198,5 +205,23 @@ class KassaRepository {
       failedCount: failedCount,
       lastSyncedAt: lastSyncedAt,
     );
+  }
+
+  Future<TodayTotals> getTodayTotals() async {
+    final checks = await _localDataSource.getTodayChecks();
+    var sales = 0.0;
+    var profit = 0.0;
+    for (final check in checks) {
+      sales += check.totalSum;
+      for (final item in check.items) {
+        final qty = ((item['quantity'] ?? 0) as num).toDouble();
+        final cost = ((item['cost_price'] ?? 0) as num).toDouble();
+        final retail = ((item['retail_price'] ?? 0) as num).toDouble();
+        final wholesale = ((item['wholesale_price'] ?? 0) as num).toDouble();
+        final salePrice = check.saleMode == 'wholesale' ? wholesale : retail;
+        profit += (salePrice - cost) * qty;
+      }
+    }
+    return TodayTotals(sales: sales, profit: profit);
   }
 }

@@ -66,7 +66,8 @@ class ProductModel {
         ? decoded
             .map((barcode) => barcode.toString().trim())
             .where((barcode) => barcode.isNotEmpty)
-            .toList()
+            .toSet()
+            .toList(growable: false)
         : <String>[];
 
     return ProductModel(

@@ -163,6 +163,31 @@ class MySqlSyncService {
     final batch = db.batch();
     final products =
         await db.query('products', where: "sync_status <> 'synced'");
+    final barcodeMirror = mysqlMirrorTable('dop_shtrih_kody');
+    final mirrorBarcodes = <String, List<Map<String, Object?>>>{};
+    final mirrorBarcodeRows = await db.query(barcodeMirror);
+    for (final row in mirrorBarcodeRows) {
+      final owner = row['tovar_uuid']?.toString() ?? '';
+      if (owner.isEmpty) continue;
+      (mirrorBarcodes[owner] ??= <Map<String, Object?>>[]).add(row);
+    }
+    // Old builds staged barcodes with a new uuid on every restage, so one
+    // product+code pair may have several live rows. Hide the extras so the
+    // deletion reaches MySQL and the duplicates stop coming back.
+    for (final rows in mirrorBarcodes.values) {
+      final seen = <String>{};
+      for (final row in rows) {
+        if (_asInt(row['is_deleted']) == 1) continue;
+        final barcode = row['shtrih_kod']?.toString().trim() ?? '';
+        if (barcode.isNotEmpty && seen.add(barcode)) continue;
+        batch.update(
+          barcodeMirror,
+          {'is_deleted': 1, 'last_modified': now, 'sync_status': 'pending'},
+          where: 'uuid = ?',
+          whereArgs: [row['uuid']],
+        );
+      }
+    }
     for (final product in products) {
       batch.insert(
           mysqlMirrorTable('tovary'),
@@ -179,15 +204,46 @@ class MySqlSyncService {
             'sync_status': 'pending',
           },
           conflictAlgorithm: ConflictAlgorithm.replace);
+      final productUuid = '${product['uuid']}';
       final rawBarcodes = product['barcodes_json']?.toString() ?? '[]';
       final decoded = jsonDecode(rawBarcodes);
-      final barcodes = decoded is List
-          ? decoded.map((value) => '$value'.trim())
-          : const Iterable<String>.empty();
-      for (final barcode in barcodes.where((value) => value.isNotEmpty)) {
-        batch.insert(mysqlMirrorTable('dop_shtrih_kody'), {
+      final barcodes = <String>{
+        if (decoded is List)
+          for (final value in decoded) '$value'.trim(),
+      }..removeWhere((value) => value.isEmpty);
+      // Reusing existing mirror rows keeps staging idempotent. Inserting a
+      // fresh uuid for the same code on every restage pushed duplicates to
+      // MySQL, and they came back as duplicated barcodes on the product.
+      final kept = <String>{};
+      for (final row in mirrorBarcodes[productUuid] ?? const []) {
+        final barcode = row['shtrih_kod']?.toString().trim() ?? '';
+        final isDeleted = _asInt(row['is_deleted']) == 1;
+        if (barcodes.contains(barcode) && kept.add(barcode)) {
+          if (isDeleted) {
+            batch.update(
+              barcodeMirror,
+              {
+                'is_deleted': 0,
+                'last_modified': product['last_modified'] ?? now,
+                'sync_status': 'pending',
+              },
+              where: 'uuid = ?',
+              whereArgs: [row['uuid']],
+            );
+          }
+        } else if (!isDeleted) {
+          batch.update(
+            barcodeMirror,
+            {'is_deleted': 1, 'last_modified': now, 'sync_status': 'pending'},
+            where: 'uuid = ?',
+            whereArgs: [row['uuid']],
+          );
+        }
+      }
+      for (final barcode in barcodes.difference(kept)) {
+        batch.insert(barcodeMirror, {
           'uuid': _uuid.v4(),
-          'tovar_uuid': product['uuid'],
+          'tovar_uuid': productUuid,
           'shtrih_kod': barcode,
           'last_modified': product['last_modified'] ?? now,
           'is_deleted': 0,
@@ -442,7 +498,9 @@ class MySqlSyncService {
     for (final row in products) {
       final uuid = row['uuid']?.toString() ?? '';
       if (uuid.isEmpty) continue;
-      final productBarcodes = barcodes[uuid] ?? const <String>[];
+      // Duplicates already stored on the server collapse into one here.
+      final productBarcodes =
+          <String>{...?barcodes[uuid]}.toList(growable: false);
       batch.insert(
           'products',
           {

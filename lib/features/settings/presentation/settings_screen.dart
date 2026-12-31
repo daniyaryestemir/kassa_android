@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/config/app_display_settings.dart';
 import '../../../core/config/mysql_config.dart';
 import '../../../core/mysql/mysql_client.dart';
+import '../../../core/telegram/telegram_notifier.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -18,8 +20,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _password;
   late final TextEditingController _database;
   late final TextEditingController _charset;
+  late final TextEditingController _telegramToken;
+  late final TextEditingController _telegramChatId;
   bool _isSaving = false;
   bool _useSSL = false;
+  bool _telegramEnabled = false;
+  bool _telegramSaving = false;
 
   @override
   void initState() {
@@ -32,6 +38,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _database = TextEditingController(text: settings.database);
     _charset = TextEditingController(text: settings.charset);
     _useSSL = settings.useSSL;
+
+    final tg = TelegramNotifier.instance.settings;
+    _telegramToken = TextEditingController(text: tg.botToken);
+    _telegramChatId = TextEditingController(text: tg.chatId);
+    _telegramEnabled = tg.enabled;
   }
 
   @override
@@ -42,7 +53,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _user,
       _password,
       _database,
-      _charset
+      _charset,
+      _telegramToken,
+      _telegramChatId,
     ]) {
       controller.dispose();
     }
@@ -192,6 +205,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _message(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
+  Future<void> _saveTelegram() async {
+    setState(() => _telegramSaving = true);
+    try {
+      await TelegramNotifier.instance.saveSettings(
+        TelegramNotifier.instance.settings.copyWith(
+          enabled: _telegramEnabled,
+          botToken: _telegramToken.text.trim(),
+          chatId: _telegramChatId.text.trim(),
+          sendOnCheck: true,
+        ),
+      );
+      if (mounted) _message('Настройки Telegram сохранены.');
+    } finally {
+      if (mounted) setState(() => _telegramSaving = false);
+    }
+  }
+
+  Future<void> _testTelegram() async {
+    await _saveTelegram();
+    final (ok, err) = await TelegramNotifier.instance.sendMessageDirect(
+      '🔔 Тестовое сообщение\n\n${TelegramNotifier.instance.buildCheckMessage(checkSum: 10000, profit: 2000, cash: 7000, card: 3000, bonus: 0, debt: 0, todaySales: 10000, todayProfit: 2000)}',
+    );
+    if (!mounted) return;
+    _message(ok ? 'Тестовое сообщение отправлено.' : 'Ошибка Telegram: $err');
+  }
+
+  Future<void> _flushTelegramQueue() async {
+    await _saveTelegram();
+    final (ok, err) = await TelegramNotifier.instance.flushQueue();
+    if (!mounted) return;
+    _message(ok ? 'Очередь отправлена (или пуста).' : 'Ошибка отправки очереди: $err');
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -255,6 +301,106 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onPressed: _isSaving ? null : _saveAndDiagnose,
               icon: const Icon(Icons.monitor_heart_outlined),
               label: const Text('Сохранить и открыть диагностику')),
+          const SizedBox(height: 24),
+          const Divider(),
+          const SizedBox(height: 8),
+          const Text(
+            '????????? ????? (??? ??????)',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            '??????? ? ????? ?????????? ?? ?????.',
+            style: TextStyle(color: Colors.black54),
+          ),
+          const SizedBox(height: 8),
+          AnimatedBuilder(
+            animation: AppDisplaySettings.instance,
+            builder: (context, _) {
+              final s = AppDisplaySettings.instance;
+              return Column(
+                children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('?????????? ?????'),
+                    value: s.showSum,
+                    onChanged: (v) => s.setShowSum(v),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('??????????? ????? ????????'),
+                    value: s.showNameSeparator,
+                    onChanged: (v) => s.setShowNameSeparator(v),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('??????? ?????? x'),
+                    subtitle: const Text('??????: 2?? x 450?'),
+                    value: s.spaceAroundX,
+                    onChanged: (v) => s.setSpaceAroundX(v),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('??????? ?????? ='),
+                    subtitle: const Text('??????: 450? = 900?'),
+                    value: s.spaceAroundEquals,
+                    onChanged: (v) => s.setSpaceAroundEquals(v),
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 24),
+          const Divider(),
+          const SizedBox(height: 8),
+          const Text(
+            'Telegram',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Отправка уведомлений после пробития чека.',
+            style: TextStyle(color: Colors.black54),
+          ),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Отправлять в Telegram'),
+            value: _telegramEnabled,
+            onChanged: (v) => setState(() => _telegramEnabled = v),
+          ),
+          TextField(
+            controller: _telegramToken,
+            decoration: const InputDecoration(
+              labelText: 'Bot Token',
+              hintText: 'Токен от @BotFather',
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _telegramChatId,
+            decoration: const InputDecoration(
+              labelText: 'Chat ID',
+              hintText: 'Например 123456789',
+            ),
+          ),
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: _telegramSaving ? null : _saveTelegram,
+            child: Text(_telegramSaving ? 'Сохранение...' : 'Сохранить Telegram'),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _telegramSaving ? null : _testTelegram,
+            icon: const Icon(Icons.send),
+            label: const Text('Проверить отправку'),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _telegramSaving ? null : _flushTelegramQueue,
+            icon: const Icon(Icons.sync),
+            label: const Text('Отправить накопленные'),
+          ),
         ],
       ),
     );

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import '../../features/sync/data/sync_overview_repository.dart';
+import 'sync_controller.dart';
 
 /// Runs one shared sync at a time while the application is open.
 ///
@@ -8,33 +8,20 @@ import '../../features/sync/data/sync_overview_repository.dart';
 /// cache in the background. Android background execution after the app is
 /// closed will be added separately with WorkManager.
 class SyncScheduler {
-  SyncScheduler({SyncOverviewRepository? repository})
-      : _repository = repository ?? SyncOverviewRepository();
+  SyncScheduler({SyncController? controller})
+      : _controller = controller ?? SyncController.instance;
 
   static const interval = Duration(minutes: 15);
 
-  final SyncOverviewRepository _repository;
+  final SyncController _controller;
   Timer? _timer;
-  bool _isSyncing = false;
 
   void start() {
     _timer ??= Timer.periodic(interval, (_) => syncNow());
   }
 
   Future<void> syncNow() async {
-    if (_isSyncing) {
-      return;
-    }
-
-    _isSyncing = true;
-    try {
-      await _repository.syncAll();
-    } catch (_) {
-      // Network errors leave the local database untouched. The user can see
-      // the queue and retry from the Synchronization screen.
-    } finally {
-      _isSyncing = false;
-    }
+    await _controller.syncAll(clearLog: false);
   }
 
   void dispose() {

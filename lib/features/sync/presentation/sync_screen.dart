@@ -1,10 +1,7 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../../core/sync/sync_progress.dart';
-import '../data/sync_overview_repository.dart';
+import '../../../core/sync/sync_controller.dart';
 
 class SyncScreen extends StatefulWidget {
   const SyncScreen({super.key});
@@ -14,104 +11,59 @@ class SyncScreen extends StatefulWidget {
 }
 
 class _SyncScreenState extends State<SyncScreen> {
-  final _repository = SyncOverviewRepository();
+  final _controller = SyncController.instance;
   final _logController = ScrollController();
-  final List<_SyncLogEntry> _logEntries = [];
-
-  SyncProgress? _progress;
-  bool _isSyncing = false;
-  bool _cancelRequested = false;
-  String? _errorMessage;
-  String _statusMessage = 'Готово к синхронизации';
+  int _lastLogCount = 0;
 
   @override
-  void dispose() {
-    _logController.dispose();
-    super.dispose();
-  }
-
-  void _addLog(String message, _SyncLogType type) {
-    if (!mounted) return;
-    setState(() {
-      _logEntries.add(_SyncLogEntry(message: message, type: type));
-      if (_logEntries.length > 200) _logEntries.removeAt(0);
-    });
+  void initState() {
+    super.initState();
+    _lastLogCount = _controller.logEntries.length;
+    _controller.addListener(_onControllerChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_logController.hasClients) {
-        _logController.animateTo(
-          _logController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
-        );
+      if (_logController.hasClients && _controller.logEntries.isNotEmpty) {
+        _logController.jumpTo(_logController.position.maxScrollExtent);
       }
     });
   }
 
-  Future<void> _syncAll() async {
-    setState(() {
-      _isSyncing = true;
-      _cancelRequested = false;
-      _errorMessage = null;
-      _progress = null;
-      _statusMessage = 'Инициализация...';
-      _logEntries.clear();
-    });
-    _addLog('Синхронизация началась', _SyncLogType.success);
+  @override
+  void dispose() {
+    _controller.removeListener(_onControllerChanged);
+    _logController.dispose();
+    super.dispose();
+  }
 
-    try {
-      final result = await _repository.syncAll(
-        isCancellationRequested: () => _cancelRequested,
-        onProgress: (progress) {
-          if (!mounted) return;
-          setState(() {
-            _progress = progress;
-            _statusMessage = progress.message;
-          });
-          _addLog(progress.message, _SyncLogType.info);
-        },
-      );
-      if (!mounted) return;
-      final summary = 'Готово: товары ${result.productsSynced}, '
-          'поступления ${result.receiptsSynced}, чеки ${result.checksSynced}';
-      setState(() => _statusMessage = summary);
-      _addLog(summary, _SyncLogType.success);
-    } on SyncCancelledException {
-      if (!mounted) return;
-      setState(() => _statusMessage = 'Синхронизация отменена');
-      _addLog('Синхронизация отменена', _SyncLogType.warning);
-    } on TimeoutException {
-      if (!mounted) return;
-      const message = 'Сервер MySQL не ответил вовремя. '
-          'Проверьте интернет и повторите синхронизацию.';
-      setState(() {
-        _errorMessage = message;
-        _statusMessage = 'Синхронизация завершилась с ошибкой';
+  void _onControllerChanged() {
+    if (!mounted) return;
+    setState(() {});
+    final count = _controller.logEntries.length;
+    if (count != _lastLogCount) {
+      _lastLogCount = count;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_logController.hasClients) {
+          _logController.animateTo(
+            _logController.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+          );
+        }
       });
-      _addLog('Ошибка: $message', _SyncLogType.error);
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _errorMessage = error.toString();
-        _statusMessage = 'Синхронизация завершилась с ошибкой';
-      });
-      _addLog('Ошибка: $error', _SyncLogType.error);
-    } finally {
-      if (mounted) setState(() => _isSyncing = false);
     }
   }
 
+  Future<void> _syncAll() async {
+    await _controller.syncAll();
+  }
+
   void _cancelSync() {
-    if (_cancelRequested) return;
-    setState(() {
-      _cancelRequested = true;
-      _statusMessage = 'Запрошена остановка...';
-    });
-    _addLog('Запрошена остановка после текущего этапа', _SyncLogType.warning);
+    _controller.requestCancel();
   }
 
   Future<void> _copyLog() async {
-    if (_logEntries.isEmpty) return;
-    final log = _logEntries
+    final entries = _controller.logEntries;
+    if (entries.isEmpty) return;
+    final log = entries
         .map((entry) => '${entry.time} ${entry.prefix} ${entry.message}')
         .join('\n');
     await Clipboard.setData(ClipboardData(text: log));
@@ -123,7 +75,9 @@ class _SyncScreenState extends State<SyncScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final progress = _progress;
+    final progress = _controller.progress;
+    final isSyncing = _controller.isSyncing;
+    final cancelRequested = _controller.cancelRequested;
     final progressValue = progress == null || progress.totalSteps == 0
         ? 0.0
         : progress.step / progress.totalSteps;
@@ -136,9 +90,9 @@ class _SyncScreenState extends State<SyncScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           _SyncProgressCard(
-            isSyncing: _isSyncing,
-            isCancellationRequested: _cancelRequested,
-            message: _statusMessage,
+            isSyncing: isSyncing,
+            isCancellationRequested: cancelRequested,
+            message: _controller.statusMessage,
             progress: progressValue,
             step: progress?.step,
             totalSteps: progress?.totalSteps,
@@ -148,15 +102,16 @@ class _SyncScreenState extends State<SyncScreen> {
             children: [
               Expanded(
                 child: FilledButton.icon(
-                  onPressed: _isSyncing ? null : _syncAll,
+                  onPressed: isSyncing ? null : _syncAll,
                   icon: const Icon(Icons.sync),
                   label: Text(
-                      _isSyncing ? 'Синхронизация...' : 'Синхронизировать'),
+                    isSyncing ? 'Синхронизация...' : 'Синхронизировать',
+                  ),
                 ),
               ),
               const SizedBox(width: 12),
               OutlinedButton.icon(
-                onPressed: _isSyncing ? _cancelSync : null,
+                onPressed: isSyncing ? _cancelSync : null,
                 icon: const Icon(Icons.stop_circle_outlined),
                 label: const Text('Отмена'),
               ),
@@ -175,7 +130,7 @@ class _SyncScreenState extends State<SyncScreen> {
                 ),
               ),
               TextButton.icon(
-                onPressed: _logEntries.isEmpty ? null : _copyLog,
+                onPressed: _controller.logEntries.isEmpty ? null : _copyLog,
                 icon: const Icon(Icons.copy_outlined, size: 18),
                 label: const Text('Копировать'),
               ),
@@ -183,13 +138,13 @@ class _SyncScreenState extends State<SyncScreen> {
           ),
           const SizedBox(height: 8),
           _SyncLogPanel(
-            entries: _logEntries,
+            entries: _controller.logEntries,
             controller: _logController,
           ),
-          if (_errorMessage != null) ...[
+          if (_controller.errorMessage != null) ...[
             const SizedBox(height: 12),
             _MessageCard(
-              message: _errorMessage!,
+              message: _controller.errorMessage!,
               color: const Color(0xFFBE123C),
               icon: Icons.error_outline,
             ),
@@ -232,8 +187,10 @@ class _SyncProgressCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(isSyncing ? Icons.sync : Icons.cloud_done_outlined,
-                    color: color),
+                Icon(
+                  isSyncing ? Icons.sync : Icons.cloud_done_outlined,
+                  color: color,
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -244,11 +201,15 @@ class _SyncProgressCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 14),
-            LinearProgressIndicator(value: isSyncing ? progress : 0),
+            LinearProgressIndicator(
+              value: isSyncing ? progress : (progress > 0 ? 1 : 0),
+            ),
             if (step != null && totalSteps != null) ...[
               const SizedBox(height: 8),
-              Text('$step из $totalSteps',
-                  style: const TextStyle(color: Colors.black54, fontSize: 12)),
+              Text(
+                '$step из $totalSteps',
+                style: const TextStyle(color: Colors.black54, fontSize: 12),
+              ),
             ],
           ],
         ),
@@ -260,7 +221,7 @@ class _SyncProgressCard extends StatelessWidget {
 class _SyncLogPanel extends StatelessWidget {
   const _SyncLogPanel({required this.entries, required this.controller});
 
-  final List<_SyncLogEntry> entries;
+  final List<SyncLogEntry> entries;
   final ScrollController controller;
 
   @override
@@ -275,8 +236,10 @@ class _SyncLogPanel extends StatelessWidget {
       child: entries.isEmpty
           ? const Align(
               alignment: Alignment.topLeft,
-              child: Text('Журнал появится после запуска синхронизации.',
-                  style: TextStyle(color: Color(0xFFCBD5E1))),
+              child: Text(
+                'Журнал появится после запуска синхронизации.',
+                style: TextStyle(color: Color(0xFFCBD5E1)),
+              ),
             )
           : ListView.separated(
               controller: controller,
@@ -287,7 +250,7 @@ class _SyncLogPanel extends StatelessWidget {
                 return Text(
                   '${entry.time}  ${entry.prefix} ${entry.message}',
                   style: TextStyle(
-                    color: entry.color,
+                    color: _logColor(entry.type),
                     fontFamily: 'monospace',
                     fontSize: 12,
                   ),
@@ -296,6 +259,13 @@ class _SyncLogPanel extends StatelessWidget {
             ),
     );
   }
+
+  static Color _logColor(SyncLogType type) => switch (type) {
+        SyncLogType.info => const Color(0xFFE2E8F0),
+        SyncLogType.success => const Color(0xFF86EFAC),
+        SyncLogType.warning => const Color(0xFFFDE68A),
+        SyncLogType.error => const Color(0xFFFDA4AF),
+      };
 }
 
 class _MessageCard extends StatelessWidget {
@@ -326,36 +296,4 @@ class _MessageCard extends StatelessWidget {
       ),
     );
   }
-}
-
-enum _SyncLogType { info, success, warning, error }
-
-class _SyncLogEntry {
-  _SyncLogEntry({required this.message, required this.type})
-      : time = _formatTime(DateTime.now());
-
-  final String message;
-  final _SyncLogType type;
-  final String time;
-
-  static String _formatTime(DateTime value) {
-    final hour = value.hour.toString().padLeft(2, '0');
-    final minute = value.minute.toString().padLeft(2, '0');
-    final second = value.second.toString().padLeft(2, '0');
-    return '$hour:$minute:$second';
-  }
-
-  String get prefix => switch (type) {
-        _SyncLogType.info => '•',
-        _SyncLogType.success => '✓',
-        _SyncLogType.warning => '!',
-        _SyncLogType.error => '✕',
-      };
-
-  Color get color => switch (type) {
-        _SyncLogType.info => const Color(0xFFE2E8F0),
-        _SyncLogType.success => const Color(0xFF86EFAC),
-        _SyncLogType.warning => const Color(0xFFFDE68A),
-        _SyncLogType.error => const Color(0xFFFDA4AF),
-      };
 }

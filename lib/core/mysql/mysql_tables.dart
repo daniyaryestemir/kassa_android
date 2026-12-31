@@ -33,34 +33,6 @@ const mysqlTableFields = <String, List<String>>{
     'last_modified',
     'is_deleted'
   ],
-  'barcode_print_jobs': [
-    'uuid',
-    'created_at',
-    'status',
-    'print_name',
-    'print_price',
-    'note',
-    'last_modified',
-    'is_deleted'
-  ],
-  'barcode_print_queue': [
-    'uuid',
-    'job_uuid',
-    'product_uuid',
-    'barcode',
-    'product_name',
-    'price',
-    'copies',
-    'print_name',
-    'print_price',
-    'status',
-    'created_at',
-    'printed_at',
-    'error_text',
-    'source',
-    'last_modified',
-    'is_deleted'
-  ],
   'clients': [
     'uuid',
     'id',
